@@ -21,6 +21,8 @@ data class SerializableReceiver(
     val featuresRaw: Long,
     /** True for `_raop._tcp` audio-only receivers; decides the whole session path. */
     val audioOnly: Boolean = false,
+    /** The receiver's mDNS TXT records, including `cn` (advertised codecs). */
+    val txtRecords: Map<String, String> = emptyMap(),
 ) : Serializable {
 
     fun toReceiver(): AirPlayReceiver = AirPlayReceiver(
@@ -34,7 +36,7 @@ data class SerializableReceiver(
         publicKeyHex = null,
         features = FeatureFlags(featuresRaw),
         isAudioOnly = audioOnly,
-        txtRecords = emptyMap(),
+        txtRecords = txtRecords,
     )
 
     override fun equals(other: Any?): Boolean {
@@ -45,7 +47,8 @@ data class SerializableReceiver(
             port == other.port &&
             deviceId == other.deviceId &&
             model == other.model &&
-            featuresRaw == other.featuresRaw
+            featuresRaw == other.featuresRaw &&
+            txtRecords == other.txtRecords
     }
 
     override fun hashCode(): Int {
@@ -55,6 +58,7 @@ data class SerializableReceiver(
         result = 31 * result + (deviceId?.hashCode() ?: 0)
         result = 31 * result + (model?.hashCode() ?: 0)
         result = 31 * result + featuresRaw.hashCode()
+        result = 31 * result + txtRecords.hashCode()
         return result
     }
 
@@ -69,6 +73,7 @@ data class SerializableReceiver(
             model = receiver.model,
             featuresRaw = receiver.features.raw,
             audioOnly = receiver.isAudioOnly,
+            txtRecords = receiver.txtRecords,
         )
     }
 }

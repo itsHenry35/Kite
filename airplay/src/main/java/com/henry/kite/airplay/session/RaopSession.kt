@@ -28,6 +28,9 @@ import java.util.concurrent.atomic.AtomicLong
 /** The receiver wants a password and none was supplied. The UI shows its dialog. */
 class PasswordRequiredException(val receiver: AirPlayReceiver) : Exception("Receiver requires an AirPlay password")
 
+/** The audio codec a RAOP session announced; the service layer must feed matching frames. */
+enum class RaopAudioCodec { PCM, ALAC }
+
 /**
  * Classic AirPlay (AirTunes v1) audio-only session, spoken by AirPort Express,
  * old Apple TVs and shairport-sync style receivers.
@@ -57,6 +60,10 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
     var audioStream: RaopAudioStream? = null
         private set
 
+    /** Decided once, from the receiver's advertised codecs, before ANNOUNCE. */
+    val audioCodec: RaopAudioCodec =
+        if (receiver.supportsPcmAudio) RaopAudioCodec.PCM else RaopAudioCodec.ALAC
+
     /** Created once, reused across password retries so nothing leaks. */
     private var controlSocket: DatagramSocket? = null
 
@@ -80,6 +87,7 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
         // the receiver only checks that every request uses the same URI.
         val localAddress = client.localAddress?.hostAddress ?: "0.0.0.0"
         sessionUri = "rtsp://$localAddress/${client.sessionId}"
+        Log.i(TAG, "RAOP receiver txt=${receiver.txtRecords} supportsPcm=${receiver.supportsPcmAudio} codec=$audioCodec")
         sendAuthorized("ANNOUNCE", sessionUri) {
             header("Content-Type", "application/sdp")
             body(buildSdp(localAddress, aesKey, aesIv))
@@ -152,11 +160,9 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
     }
 
     private fun buildSdp(localAddress: String, aesKey: ByteArray, aesIv: ByteArray): ByteArray {
-        if (!receiver.supportsPcmAudio) {
-            // ALAC is the other universal codec but has no Android encoder, so
-            // announce L16 regardless and let the receiver fail loudly if it
-            // genuinely cannot decode PCM.
-            Log.w(TAG, "Receiver does not advertise cn=0 (PCM); announcing L16 anyway")
+        val alac = audioCodec == RaopAudioCodec.ALAC
+        if (alac) {
+            Log.i(TAG, "Receiver does not advertise cn=0 (PCM); announcing ALAC")
         }
         val sdp = buildString {
             append("v=0\r\n")
@@ -165,7 +171,9 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
             append("c=IN IP4 ${receiver.address.hostAddress}\r\n")
             append("t=0 0\r\n")
             append("m=audio 0 RTP/AVP 96\r\n")
-            append("a=rtpmap:96 L16/44100/2\r\n")
+            // The fmtp line is unchanged: it is already the ALAC config
+            // (352-sample frames, 16-bit, 2ch, 44100 Hz).
+            append("a=rtpmap:96 ${if (alac) "AppleLossless" else "L16"}/44100/2\r\n")
             append("a=fmtp:96 $FRAMES_PER_PACKET 0 16 40 10 14 2 255 0 0 $SAMPLE_RATE\r\n")
             append("a=rsaaeskey:").append(RaopRsa.wrapAesKey(aesKey)).append("\r\n")
             append("a=aesiv:").append(RaopRsa.encodeIv(aesIv)).append("\r\n")
@@ -388,10 +396,33 @@ class RaopAudioStream(
     fun send(frame: ByteArray) {
         require(frame.size == FRAME_BYTES) { "Expected $FRAME_BYTES bytes, got ${frame.size}" }
 
+        // L16 is big-endian on the wire; AudioRecord gives little-endian.
+        val payload = ByteArray(FRAME_BYTES)
+        for (i in 0 until FRAME_BYTES step 2) {
+            payload[i] = frame[i + 1]
+            payload[i + 1] = frame[i]
+        }
+        sendPacket(payload)
+    }
+
+    /**
+     * Encrypts, frames and sends one variable-length ALAC frame (352 samples,
+     * raw ALAC bytes as produced by the ALAC encoder — no byte-swap, unlike L16).
+     * Timestamps still advance 352 samples per frame.
+     */
+    fun sendAlac(frame: ByteArray) {
+        require(frame.isNotEmpty() && frame.size <= MAX_ALAC_FRAME_BYTES) {
+            "ALAC frame must be 1..$MAX_ALAC_FRAME_BYTES bytes, got ${frame.size}"
+        }
+        sendPacket(frame)
+    }
+
+    /** Shared RTP framing, encryption, UDP send and resend-cache insert. */
+    private fun sendPacket(payloadBytes: ByteArray) {
         val frames = framesSent.getAndIncrement()
         val timestamp = FIRST_TIMESTAMP + frames * SAMPLES_PER_FRAME
 
-        val rtp = ByteArray(RTP_HEADER_BYTES + FRAME_BYTES)
+        val rtp = ByteArray(RTP_HEADER_BYTES + payloadBytes.size)
         val s = seq.getAndIncrement() and 0xFFFF // RTP seq is 16-bit and wraps
         rtp[0] = 0x80.toByte()
         rtp[1] = (if (firstPacketSent) 0xE0 else 0x60).toByte() // marker on first packet
@@ -401,11 +432,7 @@ class RaopAudioStream(
         writeInt(rtp, 4, timestamp.toInt())
         writeInt(rtp, 8, ssrc)
 
-        // L16 is big-endian on the wire; AudioRecord gives little-endian.
-        for (i in 0 until FRAME_BYTES step 2) {
-            rtp[RTP_HEADER_BYTES + i] = frame[i + 1]
-            rtp[RTP_HEADER_BYTES + i + 1] = frame[i]
-        }
+        payloadBytes.copyInto(rtp, RTP_HEADER_BYTES)
 
         val payload = cipher.encrypt(rtp.copyOfRange(RTP_HEADER_BYTES, rtp.size))
         payload.copyInto(rtp, RTP_HEADER_BYTES)
@@ -555,6 +582,7 @@ class RaopAudioStream(
         private const val TAG = "RaopAudioStream"
         const val SAMPLES_PER_FRAME = 352L
         const val FRAME_BYTES = 352 * 2 * 2 // stereo, 16-bit
+        const val MAX_ALAC_FRAME_BYTES = 4096 // AlacEncoder.MAX_FRAME_BYTES
         const val RTP_HEADER_BYTES = 12
         const val PRIMING_PACKETS = 16
         const val CONTROL_PACKET_BYTES = 16

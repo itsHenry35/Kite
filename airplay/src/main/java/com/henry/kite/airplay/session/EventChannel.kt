@@ -15,6 +15,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.EOFException
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -66,17 +67,33 @@ class EventChannel private constructor(
     /** Reads one HAP frame; returns the plaintext or null at end of stream. */
     private fun readFrame(): ByteArray? {
         val sizeBytes = ByteArray(2)
-        if (input.read(sizeBytes) < 2) return null
+        if (!readExactlyOrEof(sizeBytes)) return null
         val size = (sizeBytes[0].toInt() and 0xFF) or ((sizeBytes[1].toInt() and 0xFF) shl 8)
         if (size < 1 || size > MAX_FRAME) throw IllegalStateException("Invalid event frame size $size")
         val sealed = ByteArray(size + TAG_LEN)
-        if (input.read(sealed) < sealed.size) return null
-        return ChaChaPolyCipher.open(
+        if (!readExactlyOrEof(sealed)) return null
+        val plain = ChaChaPolyCipher.open(
             keys.readKey,
             ChaChaPolyCipher.nonce(readCounter),
             sealed,
             sizeBytes,
         )
+        readCounter++
+        return plain
+    }
+
+    /** Fills [buffer] fully; false only on a clean EOF before the first byte. */
+    private fun readExactlyOrEof(buffer: ByteArray): Boolean {
+        var offset = 0
+        while (offset < buffer.size) {
+            val n = input.read(buffer, offset, buffer.size - offset)
+            if (n < 0) {
+                if (offset == 0) return false
+                throw EOFException("Event frame truncated after $offset of ${buffer.size} bytes")
+            }
+            offset += n
+        }
+        return true
     }
 
     override fun close() {

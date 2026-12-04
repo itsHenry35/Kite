@@ -33,6 +33,7 @@ import com.henry.kite.airplay.session.AirPlay2Session
 import com.henry.kite.airplay.session.MirrorSession
 import com.henry.kite.airplay.session.NaluRepacker
 import com.henry.kite.airplay.session.PasswordRequiredException
+import com.henry.kite.airplay.session.RaopAudioCodec
 import com.henry.kite.airplay.session.RaopAudioStream
 import com.henry.kite.airplay.session.RaopSession
 import com.henry.kite.airplay.session.SessionState
@@ -207,7 +208,8 @@ class MirrorService : Service() {
     /**
      * Audio-only casting. AirPlay 2 receivers (HomePod et al., advertised by
      * the buffered-audio/PTP feature bits) take the plist session flow; the
-     * rest get classic RAOP. Either way the pump is the same L16 PCM feed.
+     * rest get classic RAOP, whose pump feeds ALAC or L16 PCM depending on
+     * the codec the RAOP session announced.
      */
     private suspend fun runAudioSession(receiver: AirPlayReceiver, mediaProjection: MediaProjection) {
         if (!hasAudioPermission()) {
@@ -294,16 +296,32 @@ class MirrorService : Service() {
 
             MirrorController.publish(SessionState.StreamingAudio(receiver))
 
-            val pcm = AudioPcmSource(
-                projection = mediaProjection,
-                chunkBytes = RaopAudioStream.FRAME_BYTES,
-            )
-            pcmSource = pcm
-            audioJob = scope.launch {
-                try {
-                    pcm.frames().collect { chunk -> stream.send(chunk) }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Audio pump stopped", e)
+            // Read the codec back from the session after connect(): connect()
+            // is what sent ANNOUNCE, and the pump must match the announcement.
+            if (raop.audioCodec == RaopAudioCodec.ALAC) {
+                val alac = AlacAudioEncoder(projection = mediaProjection)
+                audioEncoder = alac
+                audioJob = scope.launch {
+                    try {
+                        alac.frames().collect { frame ->
+                            if (!frame.isCodecConfig) stream.sendAlac(frame.data)
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Audio pump stopped", e)
+                    }
+                }
+            } else {
+                val pcm = AudioPcmSource(
+                    projection = mediaProjection,
+                    chunkBytes = RaopAudioStream.FRAME_BYTES,
+                )
+                pcmSource = pcm
+                audioJob = scope.launch {
+                    try {
+                        pcm.frames().collect { chunk -> stream.send(chunk) }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Audio pump stopped", e)
+                    }
                 }
             }
 
@@ -325,6 +343,8 @@ class MirrorService : Service() {
         } finally {
             audioJob?.cancel()
             runCatching { pcmSource?.close() }
+            runCatching { audioEncoder?.close() }
+            audioEncoder = null
             cleanupSession()
             stopSelf()
         }
