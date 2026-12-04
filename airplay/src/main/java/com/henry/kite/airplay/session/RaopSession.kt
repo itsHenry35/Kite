@@ -87,7 +87,11 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
         // the receiver only checks that every request uses the same URI.
         val localAddress = client.localAddress?.hostAddress ?: "0.0.0.0"
         sessionUri = "rtsp://$localAddress/${client.sessionId}"
-        Log.i(TAG, "RAOP receiver txt=${receiver.txtRecords} supportsPcm=${receiver.supportsPcmAudio} codec=$audioCodec")
+        Log.i(
+            TAG,
+            "RAOP receiver txt=${receiver.txtRecords} " +
+            "supportsPcm=${receiver.supportsPcmAudio} codec=$audioCodec",
+        )
         sendAuthorized("ANNOUNCE", sessionUri) {
             header("Content-Type", "application/sdp")
             body(buildSdp(localAddress, aesKey, aesIv))
