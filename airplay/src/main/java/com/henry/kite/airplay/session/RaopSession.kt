@@ -90,7 +90,7 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
         Log.i(
             TAG,
             "RAOP receiver txt=${receiver.txtRecords} " +
-            "supportsPcm=${receiver.supportsPcmAudio} codec=$audioCodec",
+                "supportsPcm=${receiver.supportsPcmAudio} codec=$audioCodec",
         )
         sendAuthorized("ANNOUNCE", sessionUri) {
             header("Content-Type", "application/sdp")

@@ -350,13 +350,11 @@ class MirrorService : Service() {
     }
 
     /** L16 PCM pump for receivers that advertised PCM; the caller closes [pcm]. */
-    private fun launchPcmPump(stream: RaopAudioStream, pcm: AudioPcmSource): Job {
-        return scope.launch {
-            try {
-                pcm.frames().collect { chunk -> stream.send(chunk) }
-            } catch (e: Exception) {
-                Log.w(TAG, "Audio pump stopped", e)
-            }
+    private fun launchPcmPump(stream: RaopAudioStream, pcm: AudioPcmSource): Job = scope.launch {
+        try {
+            pcm.frames().collect { chunk -> stream.send(chunk) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio pump stopped", e)
         }
     }
 
