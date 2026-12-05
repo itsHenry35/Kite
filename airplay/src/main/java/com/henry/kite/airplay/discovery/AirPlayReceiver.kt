@@ -64,9 +64,13 @@ data class AirPlayReceiver(
         get() = txtRecords["pw"]?.equals("true", ignoreCase = true)
             ?: (txtRecords["sf"]?.toIntOrNull(16)?.and(SF_PASSWORD_FLAG) != 0)
 
-    /** `cn` TXT key: advertised audio codecs. 0 = PCM/L16, 1 = ALAC, 2 = AAC-LC. */
+    /**
+     * `cn` TXT key: advertised audio codecs. 0 = PCM/L16, 1 = ALAC, 2 = AAC-LC.
+     * Absent `cn` is unknown, and the safe fallback for an unknown RAOP
+     * receiver is ALAC (the mandatory codec), not PCM — so default to false.
+     */
     val supportsPcmAudio: Boolean
-        get() = txtRecords["cn"]?.split(',')?.any { it.trim() == CODEC_PCM } ?: true
+        get() = txtRecords["cn"]?.split(',')?.any { it.trim() == CODEC_PCM } ?: false
 
     /** Which pairing path [com.henry.kite.airplay.session.AirPlaySession] should take. */
     val pairingPath: PairingPath

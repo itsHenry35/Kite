@@ -1,7 +1,9 @@
 package com.henry.kite.airplay.discovery
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
+import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanRecord
@@ -124,9 +126,15 @@ object BleBeaconScanner {
             }
 
         awaitClose {
-            runCatching { scanner.stopScan(callback) }
+            stopScanQuietly(scanner, callback)
         }
     }.conflate()
+
+    /** Best-effort scan cleanup; scanning only starts after [hasPermission] passes. */
+    @SuppressLint("MissingPermission")
+    private fun stopScanQuietly(scanner: BluetoothLeScanner, callback: ScanCallback) {
+        runCatching { scanner.stopScan(callback) }
+    }
 
     /**
      * Reads the AirPlay data unit out of a scan record: manufacturer data for
