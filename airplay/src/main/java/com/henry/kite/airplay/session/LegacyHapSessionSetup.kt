@@ -13,6 +13,7 @@ import com.henry.kite.airplay.rtsp.RtspException
 import com.henry.kite.airplay.rtsp.RtspResponse
 import java.net.DatagramSocket
 import java.security.SecureRandom
+import java.util.UUID
 import kotlin.random.Random
 
 /**
@@ -44,7 +45,7 @@ internal class LegacyHapSessionSetup(
 
     // Sequential SETUP handshake; splitting it would scatter the socket and
     // stream ownership it threads through.
-    @Suppress("LongMethod")
+    @Suppress("LongMethod", "ThrowsCount")
     suspend fun setup(
         pairing: PairingCredentials,
         sharedSecret: ByteArray,
@@ -64,24 +65,57 @@ internal class LegacyHapSessionSetup(
         var eventChannel: EventChannel? = null
 
         try {
-            val audioResponse = client.send(
-                SetupRequests.hapLegacyAudioSessionSetup(
+            // Doubletake starts with a control-first probe and switches to the
+            // legacy media-first dialect on a 400-class rejection. Samsung/LG
+            // implementations differ by firmware, so negotiate instead of
+            // assuming the setup order from the feature mask.
+            val controlResponse = client.send(
+                ModernSetupRequests.modernSessionSetup(
                     deviceId = senderId,
                     sessionUuid = sessionUuid,
                     clientName = clientName,
+                    timingPeerId = UUID.randomUUID().toString(),
+                    localAddress = client.localAddress?.hostAddress ?: hostAddress,
+                    timingProtocol = "NTP",
                     timingPort = timingPort,
-                    streamConnectionId = audioConnectionId,
-                    controlPort = audioControl.localPort,
-                    shk = audioShk,
                     uri = audioUri,
                 ),
-            ).requireSuccess("SETUP (audio)")
+            )
+            val audioResponse: RtspResponse
+            var acceptedControl: RtspResponse? = null
+            if (controlResponse.isSuccess) {
+                Log.i(TAG, "Control SETUP accepted with NTP timing")
+                acceptedControl = controlResponse
+                audioResponse = client.send(
+                    ModernSetupRequests.hapAudioSetup(
+                        streamConnectionId = audioConnectionId,
+                        shk = audioShk,
+                        controlPort = audioControl.localPort,
+                        uri = audioUri,
+                    ),
+                ).requireSuccess("SETUP (audio)")
+            } else if (isSetupOrderRejected(controlResponse.statusCode)) {
+                logRejection("SETUP (control)", controlResponse)
+                Log.i(TAG, "Control-first SETUP rejected; trying legacy media-first SETUP")
+                audioResponse = client.send(
+                    SetupRequests.hapLegacyAudioSessionSetup(
+                        deviceId = senderId,
+                        sessionUuid = sessionUuid,
+                        clientName = clientName,
+                        timingPort = timingPort,
+                        streamConnectionId = audioConnectionId,
+                        controlPort = audioControl.localPort,
+                        shk = audioShk,
+                        uri = audioUri,
+                    ),
+                ).requireSuccess("SETUP (audio)")
+            } else {
+                controlResponse.requireSuccess("SETUP (control)")
+                throw RtspException("Control SETUP failed without a fallback", controlResponse.statusCode)
+            }
 
             val audioPorts = audioPorts(audioResponse)
-            val eventPort = runCatching {
-                BinaryPlistReader.read(audioResponse.body).asDict()
-                    ?.get("eventPort")?.asInt()
-            }.getOrNull() ?: 0
+            val eventPort = eventPort(acceptedControl) ?: eventPort(audioResponse) ?: 0
             if (eventPort > 0) {
                 eventChannel = EventChannel.connect(receiver.address, eventPort, sharedSecret, clock)
             } else {
@@ -118,10 +152,7 @@ internal class LegacyHapSessionSetup(
                 )
             }
 
-            val skipRecord = runCatching {
-                BinaryPlistReader.read(audioResponse.body).asDict()
-                    ?.get("skipRecord")?.asBool()
-            }.getOrNull() ?: false
+            val skipRecord = parseSkipRecord(acceptedControl) || parseSkipRecord(audioResponse)
             if (!skipRecord) {
                 client.send(ModernSetupRequests.modernRecord(audioUri, sessionUuid))
                     .requireSuccess("RECORD")
@@ -162,6 +193,30 @@ internal class LegacyHapSessionSetup(
         }
     }
 
+    private fun isSetupOrderRejected(statusCode: Int): Boolean =
+        statusCode == 400 || statusCode == 405 || statusCode == 406 ||
+            statusCode == 415 || statusCode == 455 || statusCode == 501
+
+    private fun eventPort(response: RtspResponse?): Int? = response?.let {
+        runCatching {
+            BinaryPlistReader.read(it.body).asDict()?.get("eventPort")?.asInt()
+        }.getOrNull()
+    }
+
+    private fun parseSkipRecord(response: RtspResponse?): Boolean = response?.let {
+        runCatching {
+            BinaryPlistReader.read(it.body).asDict()?.get("skipRecord")?.asBool()
+        }.getOrNull()
+    } ?: false
+
+    private fun logRejection(what: String, response: RtspResponse) {
+        Log.w(
+            TAG,
+            "$what rejected: ${response.statusCode} ${response.reason} " +
+                "body=${response.body.decodeToString()} hex=${response.body.toHex()}",
+        )
+    }
+
     private fun dataPort(response: RtspResponse): Int? {
         val plist = runCatching { BinaryPlistReader.read(response.body) }.getOrNull() ?: return null
         val stream = plist.asDict()?.get("streams").asArray()?.firstOrNull().asDict() ?: return null
@@ -196,7 +251,10 @@ internal class LegacyHapSessionSetup(
     }
 
     private fun RtspResponse.requireSuccess(what: String): RtspResponse {
-        if (!isSuccess) throw RtspException("$what failed: $statusCode $reason", statusCode)
+        if (!isSuccess) {
+            logRejection(what, this)
+            throw RtspException("$what failed: $statusCode $reason", statusCode)
+        }
         return this
     }
 

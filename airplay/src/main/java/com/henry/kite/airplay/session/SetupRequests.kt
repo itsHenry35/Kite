@@ -11,6 +11,7 @@ import com.henry.kite.airplay.rtsp.RtspRequest
  * Keys are the ones receivers read; RPiPlay and UxPlay parse `streams`,
  * `timingPort`, `isMedia`, `latencyMin` and `latencyMax` out of these plists.
  */
+@Suppress("TooManyFunctions")
 object SetupRequests {
     const val CONTENT_TYPE_PLIST = "application/x-apple-binary-plist"
 
@@ -163,27 +164,12 @@ object SetupRequests {
         shk: ByteArray,
         uri: String,
     ): RtspRequest {
-        val stream = plistDict {
-            "type" to STREAM_TYPE_AUDIO
-            "streamConnectionID" to streamConnectionId
-            "ct" to COMPRESSION_ALAC
-            "spf" to SAMPLES_PER_ALAC_FRAME
-            "sr" to 44_100
-            "audioFormat" to AUDIO_FORMAT_ALAC_44100_2
-            "audioMode" to "default"
-            "usingScreen" to true
-            "isMedia" to false
-            "latencyMin" to 0
-            "latencyMax" to 3_748
-            "redundantAudio" to 2
-            "shk" to shk
-            "controlPort" to controlPort
-        }
+        val stream = hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk)
         val body = plistDict {
             "deviceID" to deviceId
             "macAddress" to deviceId
             "sessionUUID" to sessionUuid
-            "sourceVersion" to LEGACY_AIRPLAY_SOURCE_VERSION
+            "sourceVersion" to MODERN_AIRPLAY_SOURCE_VERSION
             "isScreenMirroringSession" to true
             "timingProtocol" to "NTP"
             "timingPort" to timingPort
@@ -198,6 +184,31 @@ object SetupRequests {
             headers = mapOf("Content-Type" to CONTENT_TYPE_PLIST),
             body = BinaryPlistWriter.write(body),
         )
+    }
+
+    /**
+     * Screen-audio descriptor for encrypted HAP receivers without FairPlay
+     * that use the legacy `controlPort` layout. This is doubletake's
+     * `audioStreamBase` + `addScreenAudioStreamFields(controlPort)`.
+     */
+    internal fun hapLegacyAudioDescriptor(
+        streamConnectionId: Long,
+        controlPort: Int,
+        shk: ByteArray,
+    ): PlistValue.Dict = plistDict {
+        "type" to STREAM_TYPE_AUDIO
+        "streamConnectionID" to streamConnectionId
+        "ct" to COMPRESSION_ALAC
+        "spf" to SAMPLES_PER_ALAC_FRAME
+        "sr" to 44_100
+        "audioFormat" to AUDIO_FORMAT_ALAC_44100_2
+        "audioMode" to "default"
+        "usingScreen" to true
+        "latencyMin" to 0
+        "latencyMax" to 3_748
+        "redundantAudio" to 2
+        "shk" to shk
+        "controlPort" to controlPort
     }
 
     /** RECORD starts the flow. Sent once both SETUPs have succeeded. */
@@ -279,8 +290,6 @@ object SetupRequests {
     /** doubletake modernAirPlaySourceVersion — CoreUtils-class senders. */
     const val MODERN_AIRPLAY_SOURCE_VERSION = "980.71.1"
 
-    /** doubletake legacyAirPlaySourceVersion — media-first receivers. */
-    const val LEGACY_AIRPLAY_SOURCE_VERSION = "280.33"
     internal const val DEFAULT_LATENCY_MS = 100
 
     /** Bit 2: device is not sleeping and can accept a session right now. */
@@ -433,6 +442,23 @@ object ModernSetupRequests {
                 }
             }
         }
+        val body = plistDict {
+            "streams" to PlistValue.Array(listOf(stream))
+        }
+        return RtspRequest(
+            method = "SETUP",
+            uri = uri,
+            headers = mapOf("Content-Type" to CONTENT_TYPE_PLIST),
+            body = BinaryPlistWriter.write(body),
+        )
+    }
+
+    /**
+     * Audio SETUP for the legacy `controlPort` descriptor shape on an already
+     * created HAP session (the control-first probe for Samsung/LG TVs).
+     */
+    fun hapAudioSetup(streamConnectionId: Long, shk: ByteArray, controlPort: Int, uri: String): RtspRequest {
+        val stream = SetupRequests.hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk)
         val body = plistDict {
             "streams" to PlistValue.Array(listOf(stream))
         }
