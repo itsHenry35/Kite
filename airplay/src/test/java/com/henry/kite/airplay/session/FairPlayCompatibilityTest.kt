@@ -52,7 +52,7 @@ class FairPlayCompatibilityTest {
         ).asDict()
 
         assertEquals("NTP", body?.get("timingProtocol")?.asString())
-        assertEquals("280.33", body?.get("sourceVersion")?.asString())
+        assertEquals("980.71.1", body?.get("sourceVersion")?.asString())
         assertEquals(true, body?.get("isScreenMirroringSession")?.asBool())
         val stream = body?.get("streams").asArray()?.first().asDict()
         assertEquals(96L, stream?.get("type")?.asLong())
