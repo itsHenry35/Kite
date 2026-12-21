@@ -56,7 +56,7 @@ internal class ModernSessionSetup(
 
     suspend fun setup(
         pairing: PairingCredentials,
-        fairPlay: FairPlayKeys,
+        fairPlay: FairPlayKeys?,
         mixedKey: ByteArray,
         timingPort: Int,
         sharedSecret: ByteArray,
@@ -83,11 +83,12 @@ internal class ModernSessionSetup(
         if (videoEnabled) {
             val videoConnectionId = Random.nextLong(1, Long.MAX_VALUE)
             val videoUri = "rtsp://$hostAddress:$port/$videoConnectionId"
+            val videoIv = fairPlay?.eiv ?: ByteArray(16).also(java.security.SecureRandom()::nextBytes)
             val streamResponse = client.send(
                 ModernSetupRequests.modernVideoSetup(
                     streamConnectionId = videoConnectionId,
                     shk = mixedKey,
-                    shiv = fairPlay.eiv,
+                    shiv = videoIv,
                     uri = videoUri,
                 ),
             ).requireSuccess("SETUP (stream)")
