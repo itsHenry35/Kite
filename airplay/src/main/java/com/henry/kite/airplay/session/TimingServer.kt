@@ -14,12 +14,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * never flips true, and `raop_ntp_convert_remote_time` returns 0 for every frame
  * — which is why a session can connect fine yet show nothing.
  *
- * Protocol (read off UxPlay `raop_ntp.c`): the receiver sends a 32-byte request
- * with its own timestamps, and the sender replies with a 128-byte packet:
+ * Protocol (UxPlay `raop_ntp.c` / doubletake `respondToNTPTiming`): the
+ * receiver sends a 32-byte request with its own timestamps, and the sender
+ * replies with a 32-byte packet:
  *
- *   response[8..15]  = server NTP timestamp (receive time)
- *   response[16..23] = echo of request[24..31] (client's send time)
- *   response[24..31] = server NTP timestamp (transmit time)
+ *   response[0]      = 0x80 (no leap, v2, response mode)
+ *   response[1]      = 0xd3 (timing response; 0xd2 is the request)
+ *   response[8..15]  = echo of request[24..31] (client's transmit time, t1)
+ *   response[16..23] = server NTP timestamp (receive time, t2)
+ *   response[24..31] = server NTP timestamp (transmit time, t3)
  *
  * An NTP timestamp here is `(seconds_since_1900 << 32) | binary_fraction`,
  * written big-endian. The server just echoes bytes and stamps its own clock;
@@ -67,11 +70,14 @@ class TimingServer : AutoCloseable {
     private fun buildResponse(request: ByteArray): ByteArray {
         val nowNs = System.currentTimeMillis() * 1_000_000L
         val response = ByteArray(RESPONSE_SIZE)
-        response[0] = request[0] // 0x80: LI/VN/mode, echoed.
-        response[1] = request[1] // 0xd2: type, echoed.
-        putNtpTimestamp(response, 8, nowNs) // server receive time (t0)
-        request.copyInto(response, 16, 24, 32) // echo client send time (t1)
-        putNtpTimestamp(response, 24, nowNs) // server transmit time (t2)
+        request.copyInto(response, 0, 0, minOf(request.size, response.size))
+        response[0] = 0x80.toByte()
+        response[1] = 0xd3.toByte()
+        // Bytes 8-15: originated timestamp (echo of the client's transmit time).
+        request.copyInto(response, 8, 24, 32)
+        // Bytes 16-23: receive timestamp; bytes 24-31: transmit timestamp.
+        putNtpTimestamp(response, 16, nowNs)
+        putNtpTimestamp(response, 24, nowNs)
         return response
     }
 
@@ -95,7 +101,7 @@ class TimingServer : AutoCloseable {
     private companion object {
         const val TAG = "TimingServer"
         const val REQUEST_SIZE = 32
-        const val RESPONSE_SIZE = 128
+        const val RESPONSE_SIZE = 32
         const val NANOS_PER_SECOND = 1_000_000_000L
         const val SECONDS_1900_TO_1970 = 2_208_988_800L
     }
