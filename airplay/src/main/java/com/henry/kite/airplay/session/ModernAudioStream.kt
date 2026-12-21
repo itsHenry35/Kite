@@ -36,6 +36,8 @@ class ModernAudioStream(
     private val streamKey: ByteArray,
     private val clock: MirrorClock,
     private val timelineId: Long,
+    /** PTP uses the 28-byte TimeAnnounce; NTP uses the legacy 20-byte form. */
+    private val timingProtocol: String = "PTP",
 ) {
 
     // Mirroring audio RTP uses SSRC=0 (doubletake); the receiver does not
@@ -125,6 +127,10 @@ class ModernAudioStream(
         // position); the last sent frame is one step back, matching doubletake
         // keeping as.rtpTime on the newest transmitted frame.
         val lastSentRtp = rtpTime.get().toInt() - SAMPLES_PER_FRAME.toInt()
+        if (timingProtocol == "NTP") {
+            sendNtpSyncPacket(isFirst, lastSentRtp)
+            return
+        }
         val packet = ByteArray(28)
         packet[0] = if (isFirst) 0x90.toByte() else 0x80.toByte() // V=2, X=1 on the first
         packet[1] = 0xd7.toByte() // TimeAnnounce, PTP flavour
@@ -140,6 +146,33 @@ class ModernAudioStream(
         for (i in 0 until 4) packet[16 + i] = (playheadRtp shr (24 - 8 * i)).toByte()
         for (i in 0 until 8) packet[20 + i] = (timelineId ushr (56 - 8 * i)).toByte()
         controlSocket.send(DatagramPacket(packet, packet.size, remoteAddress, remoteControlPort))
+    }
+
+    /**
+     * NTP TimeAnnounce (doubletake `sendSyncPacketAt` with timingProtocolNTP):
+     * the 20-byte 0xd4 packet carries the playhead RTP position, the current
+     * NTP wall clock and the next RTP position. Media-first TV receivers
+     * (Samsung/LG) use this rather than PTP nanoseconds.
+     */
+    private fun sendNtpSyncPacket(isFirst: Boolean, lastSentRtp: Int) {
+        val packet = ByteArray(20)
+        packet[0] = if (isFirst) 0x90.toByte() else 0x80.toByte()
+        packet[1] = 0xd4.toByte()
+        packet[2] = 0x00
+        packet[3] = 0x04
+        val playheadRtp = lastSentRtp - latencySamples
+        putInt(packet, 4, playheadRtp)
+        val nowMillis = System.currentTimeMillis()
+        val seconds = nowMillis / 1_000 + SECONDS_1900_TO_1970
+        val fraction = (nowMillis % 1_000) * FRACTION_SCALE / 1_000
+        val ntp = (seconds shl 32) or (fraction and 0xFFFFFFFFL)
+        for (i in 0 until 8) packet[8 + i] = (ntp ushr (56 - 8 * i)).toByte()
+        putInt(packet, 16, lastSentRtp)
+        controlSocket.send(DatagramPacket(packet, packet.size, remoteAddress, remoteControlPort))
+    }
+
+    private fun putInt(target: ByteArray, offset: Int, value: Int) {
+        for (i in 0 until 4) target[offset + i] = (value ushr (24 - 8 * i)).toByte()
     }
 
     fun sendDataFrame(frame: ByteArray) {
@@ -289,5 +322,7 @@ class ModernAudioStream(
         /** ALAC frame length; the RTP timestamp step. */
         const val SAMPLES_PER_FRAME = 352L
         private const val PRIMARY_PAYLOAD_TYPE = 0x60
+        private const val SECONDS_1900_TO_1970 = 2_208_988_800L
+        private const val FRACTION_SCALE = 4_294_967_296L
     }
 }

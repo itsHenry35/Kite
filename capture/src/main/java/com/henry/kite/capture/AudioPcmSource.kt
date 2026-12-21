@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -37,6 +38,9 @@ class AudioPcmSource(
     @Volatile
     private var isCapturing = false
 
+    @Volatile
+    private var lastAudibleAtMs = 0L
+
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
     fun frames(): Flow<ByteArray> = callbackFlow {
         val audioRecord = createAudioRecord()
@@ -53,6 +57,9 @@ class AudioPcmSource(
                 val read = runCatching { audioRecord.read(buffer, 0, buffer.size) }.getOrElse { error ->
                     Log.w(TAG, "AudioRecord read failed", error)
                     break
+                }
+                if (read > 0 && peakAmplitude(buffer, read) >= AUDIBLE_PEAK) {
+                    lastAudibleAtMs = SystemClock.elapsedRealtime()
                 }
                 if (read == buffer.size) {
                     trySend(buffer.copyOf())
@@ -112,9 +119,24 @@ class AudioPcmSource(
         record = null
     }
 
+    fun lastAudibleAtMs(): Long = lastAudibleAtMs
+
+    private fun peakAmplitude(pcm: ByteArray, length: Int): Int {
+        var peak = 0
+        var i = 0
+        while (i + 1 < length) {
+            val sample = (pcm[i].toInt() and 0xFF) or (pcm[i + 1].toInt() shl 8)
+            val magnitude = if (sample < 0) -sample else sample
+            if (magnitude > peak) peak = magnitude
+            i += 2
+        }
+        return peak
+    }
+
     private companion object {
         const val TAG = "AudioPcmSource"
         const val MIN_BUFFER_FLOOR_BYTES = 4 * 1024
         const val BUFFER_SLACK = 4
+        const val AUDIBLE_PEAK = 32
     }
 }

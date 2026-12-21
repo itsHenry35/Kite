@@ -64,6 +64,7 @@ class MirrorService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sessionJob: Job? = null
     private var metricJob: Job? = null
+    private var muteJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
     private var projection: MediaProjection? = null
@@ -72,6 +73,7 @@ class MirrorService : Service() {
     private var session: MirrorSession? = null
     private var raopSession: RaopSession? = null
     private var airPlay2Session: AirPlay2Session? = null
+    private var phoneAudioMute: PhoneAudioMute? = null
 
     /** Encoded dimensions right now; rotation swaps them mid-session. */
     @Volatile
@@ -250,6 +252,7 @@ class MirrorService : Service() {
                     Log.w(TAG, "Audio pump stopped", e)
                 }
             }
+            startPhoneMuteMonitor { alac.lastAudibleAtMs() }
 
             var lastBytes = 0L
             while (scope.isActive) {
@@ -306,6 +309,7 @@ class MirrorService : Service() {
                     chunkBytes = RaopAudioStream.FRAME_BYTES,
                 )
                 pcmSource = pcm
+                startPhoneMuteMonitor { pcm.lastAudibleAtMs() }
                 launchPcmPump(stream, pcm)
             }
 
@@ -338,6 +342,7 @@ class MirrorService : Service() {
     private fun launchAlacPump(stream: RaopAudioStream, mediaProjection: MediaProjection): Job {
         val alac = AlacAudioEncoder(projection = mediaProjection)
         audioEncoder = alac
+        startPhoneMuteMonitor { alac.lastAudibleAtMs() }
         return scope.launch {
             try {
                 alac.frames().collect { frame ->
@@ -486,6 +491,9 @@ class MirrorService : Service() {
                     }
                 }
             }
+            audioEncoder?.let { audio ->
+                startPhoneMuteMonitor { audio.lastAudibleAtMs() }
+            }
 
             // Statistics ticker; cheap enough to run while mirroring.
             scope.launch {
@@ -568,6 +576,24 @@ class MirrorService : Service() {
         }
     }
 
+    /**
+     * Watches captured audio and suppresses the phone's own media output once
+     * real PCM is flowing. Stops automatically for sources that block capture,
+     * and reverts the mute if the device's capture goes silent while muted.
+     */
+    private fun startPhoneMuteMonitor(lastAudibleAtMs: () -> Long) {
+        muteJob?.cancel()
+        runCatching { phoneAudioMute?.restore() }
+        val mute = PhoneAudioMute(this)
+        phoneAudioMute = mute
+        muteJob = scope.launch {
+            while (isActive) {
+                delay(MUTE_POLL_MS)
+                runCatching { mute.onAudioActivity(lastAudibleAtMs()) }
+            }
+        }
+    }
+
     private fun stopMirroring() {
         sessionJob?.cancel()
         // Session teardown closes sockets that may be mid-write on a dead TCP
@@ -581,6 +607,10 @@ class MirrorService : Service() {
     private fun cleanupSession() {
         metricJob?.cancel()
         metricJob = null
+        muteJob?.cancel()
+        muteJob = null
+        runCatching { phoneAudioMute?.restore() }
+        phoneAudioMute = null
         runCatching { encoder?.close() }
         // AudioRecord holds an exclusive capture session; leaking it makes the
         // next mirroring attempt fail to open audio at all.
@@ -729,6 +759,7 @@ class MirrorService : Service() {
         private const val WAKE_LOCK_TAG = "kite:mirroring"
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L
         private const val STATS_INTERVAL_MS = 1_000L
+        private const val MUTE_POLL_MS = 250L
         private const val FRAME_BUFFER = 8
         private const val DEFAULT_MAX_LONG_EDGE = 1920
         private const val DEFAULT_FRAME_RATE = 30

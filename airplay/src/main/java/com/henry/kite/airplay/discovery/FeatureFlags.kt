@@ -32,6 +32,15 @@ value class FeatureFlags(val raw: Long) {
     /** Bit 12. AES-GCM stream encryption; present on receivers that also do HAP. */
     val supportsAesGcm: Boolean get() = has(12)
     val hasMfiHardware: Boolean get() = has(14)
+
+    /**
+     * Bit 14. FairPlay SAP (`/fp-setup`), doubletake's `FeatureFPSAP25` and
+     * pyatv's `Authentication_4`. Receivers that omit this bit answer
+     * `/fp-setup` with 404 even when they implement HAP pairing and AirPlay 2
+     * (Samsung/LG Tizen/webOS TVs are the common example).
+     */
+    val supportsFairPlaySap: Boolean get() = has(14)
+
     val hasMfiSoftFairPlay: Boolean get() = has(15)
 
     val receivesAudioPcm: Boolean get() = has(19)
@@ -41,6 +50,13 @@ value class FeatureFlags(val raw: Long) {
 
     /** Bit 26. Third-party receivers set this even when they copy modern bits. */
     val thirdPartyPairing: Boolean get() = has(26)
+
+    /**
+     * Third-party marker used by doubletake (`featureThirdPartyReceiverMask`):
+     * bit 26 or the UnifiedPairSetup/MFi bit 51. Such receivers keep the
+     * legacy media-first SETUP dialect even when they support HAP.
+     */
+    val isThirdPartyReceiver: Boolean get() = thirdPartyPairing || supportsUnifiedPairSetupAndMfi
 
     /** Bit 27. The pre-tvOS-10.2 SHA-1 SRP flow. */
     val supportsLegacyPairing: Boolean get() = has(27)
@@ -56,6 +72,15 @@ value class FeatureFlags(val raw: Long) {
     val supportsScreenMultiCodec: Boolean get() = has(42)
     val supportsSystemPairing: Boolean get() = has(43)
     val supportsHomeKitPairingAndAccessControl: Boolean get() = has(46)
+
+    /**
+     * Bits 38/43/46/48. Any of Apple's CoreUtils capabilities makes an
+     * encrypted HAP session use the pair-verify shared secret for media
+     * (ChaCha20-Poly1305) instead of FairPlay/AES.
+     */
+    val supportsCoreUtilsPairing: Boolean
+        get() = supportsUnifiedMediaControl || supportsSystemPairing ||
+            supportsHomeKitPairingAndAccessControl || supportsCoreUtilsPairingAndEncryption
 
     /** Bit 48. Encrypted control channel after pair-verify. */
     val supportsCoreUtilsPairingAndEncryption: Boolean get() = has(48)
@@ -95,6 +120,7 @@ value class FeatureFlags(val raw: Long) {
         if (supportsAudio) add("audio")
         if (supportsRaop) add("raop")
         if (supportsAesGcm) add("aes-gcm")
+        if (supportsFairPlaySap) add("fairplay-sap")
         if (supportsPtp) add("ptp")
         if (supportsLegacyPairing) add("legacy-pairing")
         if (supportsUnifiedPairSetupAndMfi) add("unified-pair-setup")

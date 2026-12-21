@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -33,6 +34,9 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
 
     @Volatile
     private var isCapturing = false
+
+    @Volatile
+    private var lastAudibleAtMs = 0L
 
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
     @Suppress("LoopWithTooManyJumpStatements") // read-failure, short-read, and channel-closed exits
@@ -77,6 +81,9 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
                     break
                 }
                 if (read < frameBytes) continue
+                if (peakAmplitude(pcm, read) >= AUDIBLE_PEAK) {
+                    lastAudibleAtMs = SystemClock.elapsedRealtime()
+                }
 
                 val encoded = encoder.encode(frame, pcm)
                 val data = frame.copyOf(encoded)
@@ -102,6 +109,20 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
         record = null
     }
 
+    override fun lastAudibleAtMs(): Long = lastAudibleAtMs
+
+    private fun peakAmplitude(pcm: ByteArray, length: Int): Int {
+        var peak = 0
+        var i = 0
+        while (i + 1 < length) {
+            val sample = (pcm[i].toInt() and 0xFF) or (pcm[i + 1].toInt() shl 8)
+            val magnitude = if (sample < 0) -sample else sample
+            if (magnitude > peak) peak = magnitude
+            i += 2
+        }
+        return peak
+    }
+
     private companion object {
         const val TAG = "AlacAudioEncoder"
         const val SAMPLE_RATE = 44_100
@@ -109,5 +130,6 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
         const val FRAME_SAMPLES = AlacEncoder.FRAME_SAMPLES
         const val MIN_BUFFER_FLOOR_BYTES = 4 * 1024
         const val BUFFER_SLACK = 4
+        const val AUDIBLE_PEAK = 32
     }
 }

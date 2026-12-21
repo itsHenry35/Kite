@@ -49,4 +49,7 @@ class EncodedAudioFrame(
  */
 interface AudioFrameSource : Closeable {
     fun frames(): Flow<EncodedAudioFrame>
+
+    /** Elapsed-realtime of the last non-silent PCM read, or 0 before any audio. */
+    fun lastAudibleAtMs(): Long = 0L
 }
