@@ -29,13 +29,20 @@ class PairVerify(
     private val transport: PairingTransport,
     private val credentials: PairingCredentials,
     private val protocol: PairingProtocol = PairingProtocol.HAP_LEGACY,
+    /**
+     * Ask the receiver to mix the X25519 secret into FairPlay stream keys.
+     * HKP type 3 normally keeps the raw FairPlay key, but CoreUtils receivers
+     * (and third-party HAP TVs such as Samsung/LG) request the mixture even
+     * when pairing used type 3.
+     */
+    private val mixStreamKey: Boolean = protocol.usesPdMixing,
 ) {
     // The receiver keys its pairing session on this identifier: it has to be
     // the same value on the wire header and inside M3, exactly as doubletake
     // keeps PairingID consistent across both.
     private val pairingHeaders = buildMap {
         protocol.hkpVersion?.let { put("X-Apple-HKP", it) }
-        if (protocol.usesPdMixing) put(PairingTransport.HEADER_PD, "1")
+        if (mixStreamKey || protocol.usesPdMixing) put(PairingTransport.HEADER_PD, "1")
         if (credentials.clientId.isNotEmpty()) put("X-Apple-Client-ID", credentials.clientId)
     }
 

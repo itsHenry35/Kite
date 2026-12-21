@@ -24,6 +24,7 @@ import com.henry.kite.airplay.rtsp.RtspClient
 import com.henry.kite.airplay.rtsp.RtspException
 import com.henry.kite.airplay.rtsp.RtspRequest
 import com.henry.kite.airplay.rtsp.RtspResponse
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,7 +50,7 @@ import kotlin.random.Random
  * path, stored credentials mean pair-verify alone; a first-time receiver needs
  * pair-setup, which is why [connect] takes a PIN provider.
  */
-@Suppress("LargeClass")
+@Suppress("LargeClass", "TooManyFunctions")
 class MirrorSession(
     private val receiver: AirPlayReceiver,
     private val credentialStore: CredentialStore,
@@ -120,6 +121,9 @@ class MirrorSession(
     /** Shared secret from a raw (plaintext) pairing; there are no control keys. */
     private var rawSharedSecret: ByteArray? = null
 
+    /** mDNS features merged with GET /info; drives FairPlay and media policy. */
+    private var activeFeatures: FeatureFlags = receiver.features
+
     /** Previous sample, so [refreshStatistics] can turn totals into a rate. */
     private var lastStatsBytes = 0L
     private var lastStatsAt = 0L
@@ -140,7 +144,7 @@ class MirrorSession(
      */
     // Sequential handshake (pairing → FairPlay → SETUP phases); splitting it
     // would scatter the session state it threads through.
-    @Suppress("LongMethod")
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
     suspend fun connect(
         width: Int,
         height: Int,
@@ -183,7 +187,7 @@ class MirrorSession(
             // SETUP with the keymsg we send here, and both sides derive the video
             // stream key from the result. Skipping it leaves receivers that do a
             // real FairPlay decrypt (爱思投屏 among them) with a mismatched key.
-            val fairPlay = doFairPlay(client)
+            val fairPlay = fairPlayOrNull(client)
 
             // Legacy receivers authenticate here instead (a no-op unless they
             // speak HAP); the modern path already paired above.
@@ -199,22 +203,28 @@ class MirrorSession(
             val timing = TimingServer().also { it.start() }
             timingServer = timing
 
-            // A PD-paired session (macOS class) speaks doubletake's modern
-            // descriptor-only form: the control SETUP creates the session
-            // without any root ekey/eiv, and the video SETUP carries the
-            // PD-mixed key inside the stream descriptor. The legacy UxPlay
-            // form keeps its own shapes below.
-            val modern = activeCredentials?.protocol?.usesPdMixing == true
-            val hostAddress = receiver.address.hostAddress
-            val port = receiver.port
+            // Encrypted HAP receivers use the pair-verify secret for media when
+            // they advertise CoreUtils (bit 38/43/46/48). That covers Apple's
+            // modern macOS flow and FairPlay-free Smart TVs (Samsung/LG), which
+            // still need the legacy media-first SETUP dialect.
+            val controlEncrypted = keys != null &&
+                activeCredentials?.protocol != PairingProtocol.RAW
+            val usesChaChaMedia = controlEncrypted && activeFeatures.supportsCoreUtilsPairing
+            val modern = activeFeatures.usesModernPairing ||
+                (activeCredentials?.protocol?.usesPdMixing == true && !activeFeatures.isThirdPartyReceiver)
 
             var dataStream: MirrorStream?
             if (modern) {
                 val setup = ModernSessionSetup(client, receiver, sessionUuid, clientName, clock)
+                val mixedKey = if (fairPlay != null) {
+                    streamMasterKey(fairPlay)
+                } else {
+                    ByteArray(16).also(SecureRandom()::nextBytes)
+                }
                 val result = setup.setup(
                     activeCredentials!!,
                     fairPlay,
-                    streamMasterKey(fairPlay),
+                    mixedKey,
                     timing.port,
                     keys?.sharedSecret ?: ByteArray(0),
                     videoEnabled = videoEnabled,
@@ -233,8 +243,34 @@ class MirrorSession(
                         ModernSetupRequests.modernRecord(result.audioUri, sessionUuid),
                     ).requireSuccess("RECORD")
                 }
+            } else if (usesChaChaMedia) {
+                val setup = LegacyHapSessionSetup(client, receiver, sessionUuid, clientName, clock)
+                val result = setup.setup(
+                    activeCredentials!!,
+                    keys.sharedSecret,
+                    timing.port,
+                    videoEnabled = videoEnabled,
+                )
+                eventChannel = result.eventChannel
+                dataStream = result.stream
+                skipRecord = result.skipRecord
+                modernAudio = result.audio
             } else {
-                dataStream = setupLegacySession(client, deviceId, timing.port, fairPlay, width, height, frameRate)
+                // Match doubletake's fallback: if FairPlay is unavailable but
+                // the receiver still speaks the legacy AES flow, keep going
+                // with locally generated key material. The receiver will
+                // reject the session if it truly requires authenticated
+                // FairPlay; failing here instead would hide the real reason.
+                val keysForLegacy = fairPlay ?: randomFairPlayKeys()
+                dataStream = setupLegacySession(
+                    client,
+                    deviceId,
+                    timing.port,
+                    keysForLegacy,
+                    width,
+                    height,
+                    frameRate,
+                )
             }
 
             // Sound-only modern sessions have no video channel to open.
@@ -304,6 +340,7 @@ class MirrorSession(
             .onFailure { Log.w(TAG, "GET /info failed: ${it.message}") }
             .getOrNull()
         val features = FeatureFlags(receiver.features.raw or (info?.features ?: 0L))
+        activeFeatures = features
         Log.i(TAG, "[PAIR] pairing path: HAP (features=0x%X)".format(features.raw))
 
         val stored = credentialStore.load(receiver.stableId)
@@ -327,7 +364,13 @@ class MirrorSession(
             verifyRaw(client, stored)
             return null // Raw pairings leave the control channel plaintext.
         }
-        return PairVerify(client, stored, stored.protocol).verify().also {
+        return PairVerify(
+            client,
+            stored,
+            stored.protocol,
+            mixStreamKey = stored.protocol.usesPdMixing ||
+                activeFeatures.supportsCoreUtilsPairing,
+        ).verify().also {
             client.enableEncryption(it)
             activeCredentials = stored
         }
@@ -431,7 +474,19 @@ class MirrorSession(
         }
         _state.value = SessionState.Pairing(receiver)
         val pairing = RawPairing(client, serverKey, mixStreamKey = !receiver.features.supportsLegacyPairing)
-        val result = pairing.setupAndVerify()
+        val result = try {
+            pairing.setupAndVerify()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (error: Exception) {
+            // Some HAP-only TVs advertise the raw receiver key but accept only
+            // the TLV8 transient exchange under HKP 3 (doubletake's
+            // performLegacySetupAndVerify probe order).
+            Log.i(TAG, "Raw pairing refused (${error.message}); trying TLV8 transient")
+            runCatching { client.close() }
+            client.connect()
+            return transientLegacy(client)
+        }
         credentialStore.save(receiver.stableId, result.credentials, receiver.name)
         activeCredentials = result.credentials
         rawSharedSecret = result.sharedSecret
@@ -440,7 +495,12 @@ class MirrorSession(
     }
 
     private suspend fun transientLegacy(client: RtspClient): SessionKeys? {
-        val result = TransientPairSetup(client, PairingTransport.HKP_LEGACY).perform() ?: return null
+        val result = TransientPairSetup(
+            client,
+            hkpVersion = PairingTransport.HKP_LEGACY,
+            protocol = PairingProtocol.HAP_LEGACY,
+            mixStreamKey = activeFeatures.supportsCoreUtilsPairing,
+        ).perform() ?: return null
         credentialStore.save(receiver.stableId, result.credentials, receiver.name)
         activeCredentials = result.credentials
         client.enableEncryption(result.keys)
@@ -493,7 +553,12 @@ class MirrorSession(
         setup.begin()
         val credentials = setup.complete(pin.trim())
 
-        val keys = PairVerify(client, credentials, protocol).verify()
+        val keys = PairVerify(
+            client,
+            credentials,
+            protocol,
+            mixStreamKey = protocol.usesPdMixing || activeFeatures.supportsCoreUtilsPairing,
+        ).verify()
         client.enableEncryption(keys)
         credentialStore.save(receiver.stableId, credentials, receiver.name)
         activeCredentials = credentials
@@ -534,6 +599,44 @@ class MirrorSession(
             statusFlags = dict["statusFlags"]?.asLong(),
             features = dict["features"]?.asLong(),
             publicKey = dict["pk"]?.asData(),
+        )
+    }
+
+    /**
+     * Runs FairPlay when the receiver supports it. Receivers without feature
+     * bit 14 (Samsung/LG TVs) have no `/fp-setup` at all; their media keys
+     * come from the encrypted pair-verify session instead.
+     */
+    private suspend fun fairPlayOrNull(client: RtspClient): FairPlayKeys? {
+        if (!activeFeatures.supportsFairPlaySap) {
+            Log.i(
+                TAG,
+                "[FAIRPLAY] feature bit 14 is clear; skipping /fp-setup " +
+                    "(features=0x%X)".format(activeFeatures.raw),
+            )
+            return null
+        }
+        return try {
+            doFairPlay(client)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // HAP-only receivers can still reject /fp-setup with 404 even when
+            // their mDNS mask advertises FairPlay. FairPlay is an encryption
+            // layer for the legacy AES path, not a pairing requirement: derive
+            // media keys from pair-verify instead and continue.
+            Log.w(TAG, "[FAIRPLAY] unavailable (${e.message}); continuing without FairPlay")
+            null
+        }
+    }
+
+    /** Placeholder key material for receivers whose legacy flow has no FairPlay. */
+    private fun randomFairPlayKeys(): FairPlayKeys {
+        val random = SecureRandom()
+        return FairPlayKeys(
+            aeskey = ByteArray(16).also(random::nextBytes),
+            eiv = ByteArray(16).also(random::nextBytes),
+            ekey = ByteArray(0),
         )
     }
 
@@ -869,6 +972,7 @@ class MirrorSession(
                 .onFailure { Log.d(TAG, "TEARDOWN did not complete", it) }
         }
         runCatching { modernSetup?.eventChannel?.close() }
+        runCatching { eventChannel?.close() }
         runCatching { stream?.close() }
         runCatching { audioStream?.close() }
         runCatching { modernAudio?.close() }

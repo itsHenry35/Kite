@@ -36,6 +36,10 @@ class TransientPairSetup(
     private val client: RtspClient,
     /** HKP generation on the wire: 4 for modern receivers, 3 for legacy fallback. */
     private val hkpVersion: String = PairingTransport.HKP_TRANSIENT,
+    /** Protocol persisted with the credentials and used for pair-verify framing. */
+    private val protocol: PairingProtocol = PairingProtocol.HAP_TRANSIENT,
+    /** Legacy HAP receivers (Samsung/LG) ask for PD mixing even under HKP 3. */
+    private val mixStreamKey: Boolean = protocol.usesPdMixing,
 ) {
 
     class Result(val keys: SessionKeys, val credentials: PairingCredentials)
@@ -53,9 +57,9 @@ class TransientPairSetup(
             clientSeed = identity.seed,
             receiverPublicKey = ByteArray(0),
             receiverId = "",
-            protocol = PairingProtocol.HAP_TRANSIENT,
+            protocol = protocol,
         )
-        Result(PairVerify(client, credentials, PairingProtocol.HAP_TRANSIENT).verify(), credentials)
+        Result(PairVerify(client, credentials, protocol, mixStreamKey).verify(), credentials)
     } catch (e: PairingException) {
         Log.i(TAG, "Transient pairing refused: ${e.message}")
         null
