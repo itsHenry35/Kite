@@ -7,6 +7,15 @@ import org.junit.Test
 
 class AudioSyncClockTest {
     @Test
+    fun `media starts one frame after RECORD and retains capture gaps`() {
+        val clock = MirrorAudioRtpClock()
+
+        assertEquals(352, clock.next(sourcePosition = 9_000L))
+        assertEquals(704, clock.next(sourcePosition = 9_352L))
+        assertEquals(1_408, clock.next(sourcePosition = 10_056L))
+    }
+
+    @Test
     fun `jitter is smoothed and a dropped frame reanchors the sync clock`() {
         val clock = AudioSyncClock()
         val first = 1_000_000_000L
