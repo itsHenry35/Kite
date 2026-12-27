@@ -9,10 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/**
- * Mutes local media while the cast's audio pump is active. Some devices mute
- * playback capture too, so require audible PCM at the end of a short probe.
- */
+/** Mutes local media from the first audible capture until the audio pump ends. */
 internal object PhoneAudioMute {
 
     // A new pump must wait for an earlier pump to restore the shared media stream.
@@ -33,14 +30,8 @@ internal object PhoneAudioMute {
                 return@withLock
             }
 
-            val mutedAt = SystemClock.elapsedRealtime()
             try {
-                delay(PROBE_MS)
-                if (activity.lastAudibleAtMs > mutedAt && activity.isAudibleNow()) {
-                    awaitCancellation()
-                } else {
-                    Log.i(TAG, "Playback capture went quiet after muting phone media")
-                }
+                awaitCancellation()
             } finally {
                 // ADJUST_MUTE preserves the volume index. Leave volume adjustments
                 // made during the cast in place.
@@ -60,6 +51,5 @@ internal object PhoneAudioMute {
 
     private const val TAG = "PhoneAudioMute"
     private const val POLL_MS = 250L
-    private const val PROBE_MS = 2_000L
     private const val AUDIO_FRESH_MS = 750L
 }
