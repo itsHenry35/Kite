@@ -30,6 +30,7 @@ internal class ModernSessionSetup(
     private val clientName: String,
     private val clock: MirrorClock,
     private val timingProtocol: String = preferredMirrorTiming(receiver.features, receiver.sourceVersion),
+    private val allowAudioFeedback: Boolean = true,
 ) {
 
     class SetupResult(
@@ -101,7 +102,7 @@ internal class ModernSessionSetup(
             )
         }
 
-        val audio = announceAudio(control.timing, timing)
+        val audio = announceAudio(control.timing, timing, sharedSecret)
 
         client.sendIdentityHeaders = true
 
@@ -135,12 +136,16 @@ internal class ModernSessionSetup(
      * even for silent sessions). Announce it with a random ChaCha stream key,
      * send the initial TimeAnnounce, and keep the sockets for real audio.
      */
-    private suspend fun announceAudio(timingProtocol: String, timing: TimingServer): ModernAudioStream {
+    private suspend fun announceAudio(
+        timingProtocol: String,
+        timing: TimingServer,
+        sharedSecret: ByteArray,
+    ): ModernAudioStream {
         val audioControl = DatagramSocket().apply { reuseAddress = true }
         try {
             val audioData = DatagramSocket()
             try {
-                return configureAudio(timingProtocol, timing, audioControl, audioData)
+                return configureAudio(timingProtocol, timing, audioControl, audioData, sharedSecret)
             } catch (e: Exception) {
                 audioData.close()
                 throw e
@@ -156,6 +161,7 @@ internal class ModernSessionSetup(
         timing: TimingServer,
         audioControl: DatagramSocket,
         audioData: DatagramSocket,
+        sharedSecret: ByteArray,
     ): ModernAudioStream {
         val audioShk = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
         // doubletake gives the audio stream its own connection id and shares it
@@ -166,15 +172,17 @@ internal class ModernSessionSetup(
         // defaulted to.
         val audioConnectionId = kotlin.random.Random.nextLong(1, Long.MAX_VALUE)
         audioUri = "rtsp://${receiver.address.hostAddress}:${receiver.port}/$audioConnectionId"
-        val audioResponse = negotiateAudioSetup(receiver.features, client::send) { layout ->
+        val audioSetup = negotiateMirrorAudioSetup(receiver, allowAudioFeedback, client::send) { layout, seed ->
             ModernSetupRequests.modernAudioSetup(
                 streamConnectionId = audioConnectionId,
                 shk = audioShk,
                 controlPort = audioControl.localPort,
                 uri = audioUri,
                 layout = layout,
+                feedbackSeed = seed,
             )
-        }.requireSuccess("SETUP (audio)")
+        }
+        val audioResponse = audioSetup.response.requireSuccess("SETUP (audio)")
         if (timingProtocol == "NTP") timing.probeAdvertisedPort(receiver.address, audioResponse)
 
         val audioPorts = audioResponse.audioSetupPorts()
@@ -194,6 +202,7 @@ internal class ModernSessionSetup(
         // in captured pcaps, on the audio URI itself. Without this the Mac
         // may start the stream muted.
         client.setInitialMirrorVolume(audioUri)
+        sender.startFeedback(audioSetup, sharedSecret)
         Log.i(
             TAG,
             "Screen-audio stream ready: data=" + audioPorts.dataPort + " ctrl=" + audioPorts.controlPort,

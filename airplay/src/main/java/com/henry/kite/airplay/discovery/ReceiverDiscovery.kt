@@ -131,10 +131,15 @@ class ReceiverDiscovery(private val context: Context) {
          * know the endpoint also offers audio-only casting.
          */
         val raopServiceNames = mutableSetOf<String>()
+        val raopByIdentity = mutableMapOf<Pair<InetAddress, String>, Int>()
         var jmdns: JmDNS? = null
 
         fun publish() {
-            val snapshot = found.toMap()
+            val snapshot = found.mapValues { (_, receiver) ->
+                val id = receiver.deviceId?.replace(":", "")?.uppercase()
+                val port = id?.let { raopByIdentity[receiver.address to it] }
+                if (port != null) receiver.copy(hasAudioOnlyService = true, raopPort = port) else receiver
+            }
             mdnsSnapshot = snapshot
             trySend(snapshot)
         }
@@ -174,6 +179,8 @@ class ReceiverDiscovery(private val context: Context) {
                 Log.i(TAG, "Service removed: ${event.name}")
                 if (event.type.startsWith("_raop.")) {
                     raopServiceNames.remove(event.name)
+                    val id = event.name.substringBefore('@').uppercase()
+                    raopByIdentity.keys.removeAll { it.second == id }
                 }
                 val receiver = event.info.toReceiver()
                 val key = receiver?.let { "${it.address.hostAddress}:${it.port}" } ?: event.name
@@ -185,6 +192,10 @@ class ReceiverDiscovery(private val context: Context) {
                 if (receiver == null) {
                     Log.w(TAG, "Resolved ${event.name} but no usable IPv4 address; skipping")
                     return
+                }
+                if (receiver.isAudioOnly) {
+                    val id = event.name.substringBefore('@', "").uppercase()
+                    if (id.length == 12) raopByIdentity[receiver.address to id] = receiver.port
                 }
                 // JmDNS re-resolves the same service repeatedly, and the
                 // address set it reports drifts between a link-local IPv6 and

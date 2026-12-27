@@ -164,8 +164,9 @@ object SetupRequests {
         shk: ByteArray,
         uri: String,
         layout: AudioSetupLayout = AudioSetupLayout.CONTROL_PORT,
+        feedbackSeed: Long? = null,
     ): RtspRequest {
-        val stream = hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk, layout)
+        val stream = hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk, layout, feedbackSeed)
         val body = plistDict {
             "deviceID" to deviceId
             "macAddress" to deviceId
@@ -197,6 +198,7 @@ object SetupRequests {
         controlPort: Int,
         shk: ByteArray,
         layout: AudioSetupLayout,
+        feedbackSeed: Long? = null,
     ): PlistValue.Dict = plistDict {
         "type" to STREAM_TYPE_AUDIO
         "streamConnectionID" to streamConnectionId
@@ -210,7 +212,7 @@ object SetupRequests {
         "latencyMax" to 3_748
         "redundantAudio" to 2
         "shk" to shk
-        audioSetupPorts(layout, controlPort)
+        audioSetupPorts(layout, controlPort, feedbackSeed)
     }
 
     /** RECORD starts the flow. Sent once both SETUPs have succeeded. */
@@ -296,6 +298,71 @@ object SetupRequests {
 
     /** Bit 2: device is not sleeping and can accept a session right now. */
     private const val STATUS_FLAGS = 0x04
+}
+
+internal object DirectAudioSetupRequests {
+    /** doubletake OpenAirPlay2Audio control SETUP, on the same URI as RECORD and media SETUP. */
+    fun session(
+        uri: String,
+        deviceId: String,
+        sessionUuid: String,
+        timingPort: Int,
+        peer: PlistValue.Dict?,
+        clientName: String,
+    ): RtspRequest = plistRequest(
+        "SETUP",
+        uri,
+        plistDict {
+            "deviceID" to deviceId
+            "sessionUUID" to sessionUuid
+            "timingProtocol" to if (peer == null) "NTP" else "PTP"
+            if (peer == null) {
+                "timingPort" to timingPort
+            } else {
+                "macAddress" to deviceId
+                "name" to clientName
+                "groupUUID" to checkNotNull(peer["ID"])
+                "groupContainsGroupLeader" to false
+                "timingPeerInfo" to peer
+                "timingPeerList" to PlistValue.Array(listOf(peer))
+            }
+        },
+    )
+
+    fun stream(uri: String, connectionId: Long, key: ByteArray, controlPort: Int, dataPort: Int): RtspRequest =
+        plistRequest(
+            "SETUP",
+            uri,
+            plistDict {
+                val descriptor = plistDict {
+                    "type" to 96
+                    "ct" to 2
+                    "spf" to 352
+                    "sr" to 44_100
+                    "audioFormat" to (1L shl 18)
+                    "audioMode" to "default"
+                    "isMedia" to true
+                    "shk" to key
+                    "streamConnectionID" to connectionId
+                    "controlPort" to controlPort
+                    "dataPort" to dataPort
+                    "latencyMin" to 11_025
+                    "latencyMax" to ModernAudioStream.DIRECT_AUDIO_LEAD_SAMPLES
+                    "supportsDynamicStreamID" to false
+                }
+                "streams" to PlistValue.Array(listOf(descriptor))
+            },
+        )
+
+    fun setPeers(uri: String, receiver: String, sender: String): RtspRequest =
+        plistRequest("SETPEERS", uri, PlistValue.Array(listOf(PlistValue.Str(receiver), PlistValue.Str(sender))))
+
+    private fun plistRequest(method: String, uri: String, body: PlistValue) = RtspRequest(
+        method,
+        uri,
+        headers = mapOf("Content-Type" to SetupRequests.CONTENT_TYPE_PLIST),
+        body = BinaryPlistWriter.write(body),
+    )
 }
 
 /**
@@ -425,6 +492,7 @@ object ModernSetupRequests {
         controlPort: Int,
         uri: String,
         layout: AudioSetupLayout = AudioSetupLayout.STREAM_CONNECTIONS,
+        feedbackSeed: Long? = null,
     ): RtspRequest {
         val stream = plistDict {
             "type" to STREAM_TYPE_AUDIO
@@ -440,7 +508,7 @@ object ModernSetupRequests {
             "latencyMax" to 3748
             "redundantAudio" to 2
             "shk" to shk
-            audioSetupPorts(layout, controlPort)
+            audioSetupPorts(layout, controlPort, feedbackSeed)
         }
         val body = plistDict {
             "streams" to PlistValue.Array(listOf(stream))
@@ -463,8 +531,9 @@ object ModernSetupRequests {
         controlPort: Int,
         uri: String,
         layout: AudioSetupLayout = AudioSetupLayout.CONTROL_PORT,
+        feedbackSeed: Long? = null,
     ): RtspRequest {
-        val stream = SetupRequests.hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk, layout)
+        val stream = SetupRequests.hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk, layout, feedbackSeed)
         val body = plistDict {
             "streams" to PlistValue.Array(listOf(stream))
         }

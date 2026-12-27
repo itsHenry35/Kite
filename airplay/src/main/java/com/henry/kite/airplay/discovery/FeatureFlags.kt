@@ -70,6 +70,7 @@ value class FeatureFlags(val raw: Long) {
 
     /** Bit 59. Audio SETUP describes RTP/RTCP using streamConnections. */
     val supportsAudioStreamConnections: Boolean get() = has(59)
+    val supportsAudioMediaDataControl: Boolean get() = has(60)
 
     /** Bit 42. Receiver accepts more than H.264 for mirroring, i.e. HEVC. */
     val supportsScreenMultiCodec: Boolean get() = has(42)

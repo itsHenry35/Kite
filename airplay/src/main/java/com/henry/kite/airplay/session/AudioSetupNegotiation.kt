@@ -1,6 +1,7 @@
 package com.henry.kite.airplay.session
 
 import android.util.Log
+import com.henry.kite.airplay.discovery.AirPlayReceiver
 import com.henry.kite.airplay.discovery.FeatureFlags
 import com.henry.kite.airplay.plist.BinaryPlistReader
 import com.henry.kite.airplay.plist.PlistDictBuilder
@@ -18,7 +19,7 @@ enum class AudioSetupLayout {
     STREAM_CONNECTIONS,
 }
 
-internal fun PlistDictBuilder.audioSetupPorts(layout: AudioSetupLayout, controlPort: Int) {
+internal fun PlistDictBuilder.audioSetupPorts(layout: AudioSetupLayout, controlPort: Int, feedbackSeed: Long? = null) {
     when (layout) {
         AudioSetupLayout.CONTROL_PORT -> "controlPort" to controlPort
 
@@ -30,6 +31,11 @@ internal fun PlistDictBuilder.audioSetupPorts(layout: AudioSetupLayout, controlP
                 }
                 "streamConnectionTypeRTCP" to plistDict {
                     "streamConnectionKeyPort" to controlPort
+                }
+                if (feedbackSeed != null) {
+                    "streamConnectionTypeMediaDataControl" to plistDict {
+                        "streamConnectionKeyEncryptionSeed" to feedbackSeed
+                    }
                 }
             }
         }
@@ -60,6 +66,28 @@ internal suspend fun negotiateAudioSetup(
 }
 
 internal data class AudioSetupPorts(val dataPort: Int, val controlPort: Int)
+
+internal class MirrorAudioSetup(val response: RtspResponse, val feedbackSeed: Long?)
+
+internal suspend fun negotiateMirrorAudioSetup(
+    receiver: AirPlayReceiver,
+    allowFeedback: Boolean,
+    send: suspend (RtspRequest) -> RtspResponse,
+    request: (AudioSetupLayout, Long?) -> RtspRequest,
+): MirrorAudioSetup {
+    val seed = if (allowFeedback) receiver.audioFeedbackSeed() else null
+    if (seed != null) {
+        val response = send(request(AudioSetupLayout.STREAM_CONNECTIONS, seed))
+        if (response.statusCode !in AUDIO_SHAPE_REJECTIONS) return MirrorAudioSetup(response, seed)
+    }
+    val response = negotiateAudioSetup(receiver.features, send) { layout -> request(layout, null) }
+    return MirrorAudioSetup(response, null)
+}
+
+internal fun RtspResponse.mediaDataControlPort(): Int? = BinaryPlistReader.read(body).asDict()
+    ?.get("streams").asArray()?.firstOrNull().asDict()
+    ?.get("streamConnections").asDict()?.get("streamConnectionTypeMediaDataControl").asDict()
+    ?.get("streamConnectionKeyPort").asInt()?.takeIf { it in 1..65535 }
 
 /** doubletake requestReceiverVolume: bound the request and accept a complete refusal. */
 internal suspend fun RtspClient.setInitialMirrorVolume(audioUri: String) {
