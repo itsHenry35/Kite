@@ -307,7 +307,7 @@ class MirrorSession(
             modernSetup?.eventChannel?.close()
             e.controlUri?.let { uri ->
                 runCatching {
-                    client.sendBeforeClose(
+                    client.sendWithReadTimeout(
                         RtspRequest("TEARDOWN", uri, headers = mapOf("Session" to sessionUuid)),
                         readTimeoutMs = 500,
                     )

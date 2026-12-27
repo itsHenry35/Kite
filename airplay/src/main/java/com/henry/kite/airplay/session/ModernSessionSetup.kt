@@ -121,14 +121,13 @@ internal class ModernSessionSetup(
         }
     }
 
-    private fun openEvents(port: Int, sharedSecret: ByteArray, asyncPtp: Boolean): EventChannel? =
-        try {
-            EventChannel.connect(receiver.address, port, sharedSecret, clock, asyncPtp)
-        } catch (e: IOException) {
-            if (!asyncPtp) throw e
-            Log.w(TAG, "Could not open the asynchronous PTP event channel", e)
-            null
-        }
+    private fun openEvents(port: Int, sharedSecret: ByteArray, asyncPtp: Boolean): EventChannel? = try {
+        EventChannel.connect(receiver.address, port, sharedSecret, clock, asyncPtp)
+    } catch (e: IOException) {
+        if (!asyncPtp) throw e
+        Log.w(TAG, "Could not open the asynchronous PTP event channel", e)
+        null
+    }
 
     /**
      * The macOS session pipeline advances past the first video frame only once
@@ -194,10 +193,7 @@ internal class ModernSessionSetup(
         // Real senders set the receiver volume after the audio SETUP — twice
         // in captured pcaps, on the audio URI itself. Without this the Mac
         // may start the stream muted.
-        repeat(2) {
-            client.send(ModernSetupRequests.modernVolume(audioUri))
-                .requireSuccess("SET_PARAMETER (volume)")
-        }
+        client.setInitialMirrorVolume(audioUri)
         Log.i(
             TAG,
             "Screen-audio stream ready: data=" + audioPorts.dataPort + " ctrl=" + audioPorts.controlPort,

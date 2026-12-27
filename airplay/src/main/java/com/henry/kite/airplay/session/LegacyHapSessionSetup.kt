@@ -164,10 +164,7 @@ internal class LegacyHapSessionSetup(
 
             // Real senders set the receiver volume after RECORD; a refusal here
             // must not tear down an accepted media session.
-            repeat(2) {
-                runCatching { client.send(ModernSetupRequests.modernVolume(audioUri)) }
-                    .onFailure { error -> Log.w(TAG, "SET_PARAMETER (volume) failed", error) }
-            }
+            client.setInitialMirrorVolume(audioUri)
 
             val sender = ModernAudioStream(
                 remoteAddress = receiver.address,

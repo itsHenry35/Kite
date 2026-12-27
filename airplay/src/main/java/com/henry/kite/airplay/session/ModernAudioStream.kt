@@ -166,7 +166,7 @@ class ModernAudioStream(
         for (i in 0 until 4) target[offset + i] = (value ushr (24 - 8 * i)).toByte()
     }
 
-    fun sendDataFrame(frame: ByteArray, capturedAtNanos: Long, sourcePosition: Long?) {
+    private fun nextRtpTimestamp(sourcePosition: Long?): Int {
         // doubletake's audioRTPClock preserves the source sample position even
         // if an encoded frame never made it out of the capture queue.
         val previous = lastSourcePosition
@@ -178,6 +178,11 @@ class ModernAudioStream(
         val rtp = nextRtp + gap
         nextRtp = rtp + SAMPLES_PER_FRAME.toInt()
         lastSourcePosition = sourcePosition
+        return rtp
+    }
+
+    fun sendDataFrame(frame: ByteArray, capturedAtNanos: Long, sourcePosition: Long?) {
+        val rtp = nextRtpTimestamp(sourcePosition)
         val seqNum = seq.getAndIncrement().toInt()
 
         // Sealed primary (PT 0x60): ChaCha20-Poly1305 64x64, AAD = RTP

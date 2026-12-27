@@ -15,6 +15,7 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.UUID
 
 /**
@@ -107,12 +108,21 @@ class RtspClient(
         lock.withLock { sendLocked(request) }
     }
 
-    /** Bounds a terminal request on a connection that is about to be closed. */
-    internal suspend fun sendBeforeClose(request: RtspRequest, readTimeoutMs: Int): RtspResponse =
+    /** A timed-out response invalidates the shared RTSP connection. */
+    internal suspend fun sendWithReadTimeout(request: RtspRequest, readTimeoutMs: Int): RtspResponse =
         withContext(Dispatchers.IO) {
             lock.withLock {
-                checkNotNull(socket).soTimeout = readTimeoutMs
-                sendLocked(request)
+                val connection = checkNotNull(socket)
+                val previousTimeout = connection.soTimeout
+                connection.soTimeout = readTimeoutMs
+                try {
+                    sendLocked(request)
+                } catch (e: SocketTimeoutException) {
+                    close()
+                    throw e
+                } finally {
+                    if (!connection.isClosed) connection.soTimeout = previousTimeout
+                }
             }
         }
 
