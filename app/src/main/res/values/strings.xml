@@ -106,4 +106,7 @@
     <string name="error_password_required">Password was rejected</string>
     <string name="error_mdns_failed">mDNS discovery failed to start</string>
     <string name="error_pairing_throttled">The receiver is throttling pairing attempts after failures. Toggle its AirPlay receiver off and on (or wait about 30 minutes), then try again.</string>
+    <string name="settings_section_audio">Audio</string>
+    <string name="settings_mute_phone_audio">Mute phone during casts</string>
+    <string name="settings_mute_phone_audio_summary">Silence phone media while sending audio to a receiver.</string>
 </resources>

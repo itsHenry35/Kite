@@ -1,0 +1,86 @@
+name: PR Check Comment
+
+on:
+  workflow_run:
+    workflows: ["PR Checks"]
+    types: [completed]
+
+concurrency:
+  group: pr-check-comment-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/pr-check.yml' &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pull-requests: write
+    steps:
+      # Use GitHub's run and PR metadata. This job never checks out PR code or
+      # downloads artifacts that were produced by the PR workflow.
+      - name: Report PR check result
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const { owner, repo } = context.repo;
+            const headRepo = run.head_repository;
+            if (!headRepo || !run.head_branch) return;
+
+            // GitHub leaves workflow_run.pull_requests empty for fork PRs.
+            const { data: candidates } = await github.rest.pulls.list({
+              owner,
+              repo,
+              state: 'open',
+              head: `${headRepo.owner.login}:${run.head_branch}`,
+              base: 'main',
+            });
+            const pr = candidates.find(candidate =>
+              candidate.head.repo?.id === headRepo.id &&
+              candidate.head.ref === run.head_branch &&
+              candidate.head.sha === run.head_sha &&
+              candidate.base.repo.id === context.payload.repository.id
+            );
+            if (!pr) {
+              core.info('No open PR matches the completed run and head commit.');
+              return;
+            }
+
+            const passed = run.conclusion === 'success';
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${run.id}`;
+            const marker = '<!-- kite:pr-check -->';
+            const lines = [marker, passed ? '## ✅ PR checks passed' : '## ❌ PR checks failed'];
+            if (!passed) {
+              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+                owner, repo, run_id: run.id, attempt_number: run.run_attempt,
+              });
+              const checkSteps = new Set([
+                'Run detekt', 'Run Android Lint', 'Run unit tests', 'Build debug APK',
+                'Upload debug APK', 'Check PR title format', 'Check for uncommitted changes',
+              ]);
+              for (const job of jobs) {
+                for (const step of job.steps ?? []) {
+                  if (step.conclusion === 'failure' && checkSteps.has(step.name)) {
+                    lines.push(`- ${step.name}`);
+                  }
+                }
+              }
+            }
+            lines.push('', `[View the workflow run and logs](${runUrl})`);
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner, repo, issue_number: pr.number,
+            });
+            const existing = comments.find(comment =>
+              comment.user?.login === 'github-actions[bot]' && comment.body?.startsWith(marker)
+            );
+            const body = lines.join('\n');
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
+            }

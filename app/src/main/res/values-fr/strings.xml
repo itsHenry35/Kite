@@ -92,4 +92,7 @@
     <string name="error_password_required">Le mot de passe a été refusé</string>
     <string name="error_mdns_failed">Échec du démarrage de la découverte mDNS</string>
     <string name="error_pairing_throttled">Le récepteur limite les tentatives de jumelage après des échecs. Désactivez puis réactivez son récepteur AirPlay (ou attendez environ 30 minutes), puis réessayez.</string>
+    <string name="settings_section_audio">Audio</string>
+    <string name="settings_mute_phone_audio">Couper le son du téléphone pendant la diffusion</string>
+    <string name="settings_mute_phone_audio_summary">Coupe le son des médias sur le téléphone pendant leur diffusion vers un récepteur.</string>
 </resources>

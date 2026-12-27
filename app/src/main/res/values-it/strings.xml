@@ -92,4 +92,7 @@
     <string name="error_password_required">La password è stata rifiutata</string>
     <string name="error_mdns_failed">Avvio del rilevamento mDNS non riuscito</string>
     <string name="error_pairing_throttled">Il ricevente sta limitando i tentativi di abbinamento dopo errori. Spegni e riaccendi il suo ricevitore AirPlay (o attendi circa 30 minuti) e riprova.</string>
+    <string name="settings_section_audio">Audio</string>
+    <string name="settings_mute_phone_audio">Silenzia il telefono durante la trasmissione</string>
+    <string name="settings_mute_phone_audio_summary">Silenzia l’audio multimediale del telefono mentre lo invii a un ricevitore.</string>
 </resources>

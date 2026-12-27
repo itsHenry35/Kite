@@ -92,4 +92,7 @@
     <string name="error_password_required">パスワードが拒否されました</string>
     <string name="error_mdns_failed">mDNS の起動に失敗しました</string>
     <string name="error_pairing_throttled">失敗が続いたため、受信側がペアリングを制限しています。受信側のAirPlayレシーバーをオフ/オンするか、約30分待ってから再試行してください。</string>
+    <string name="settings_section_audio">音声</string>
+    <string name="settings_mute_phone_audio">キャスト中はスマートフォンをミュート</string>
+    <string name="settings_mute_phone_audio_summary">レシーバーに音声を送信している間、スマートフォンのメディア音声を消します。</string>
 </resources>

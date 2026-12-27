@@ -34,9 +34,10 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
     @Volatile
     private var isCapturing = false
 
+    override fun frames(): Flow<EncodedAudioFrame> = frames(null)
+
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
-    @Suppress("LoopWithTooManyJumpStatements") // read-failure, short-read, and channel-closed exits
-    override fun frames(): Flow<EncodedAudioFrame> = callbackFlow {
+    fun frames(activity: PlaybackActivity?): Flow<EncodedAudioFrame> = callbackFlow {
         isCapturing = true
 
         val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
@@ -69,20 +70,25 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
             val pcm = ByteArray(frameBytes)
             val frame = ByteArray(AlacEncoder.MAX_FRAME_BYTES)
             var samplesSubmitted = 0L
-            while (isCapturing) {
-                val read = try {
-                    audioRecord.read(pcm, 0, frameBytes)
-                } catch (e: Exception) {
-                    Log.w(TAG, "AudioRecord read failed", e)
-                    break
-                }
-                if (read < frameBytes) continue
+            try {
+                while (isCapturing) {
+                    val read = audioRecord.read(pcm, 0, frameBytes)
+                    check(read >= 0 || !isCapturing) { "AudioRecord read returned $read" }
+                    if (read >= frameBytes) {
+                        activity?.onPcm(pcm, read)
 
-                val encoded = encoder.encode(frame, pcm)
-                val data = frame.copyOf(encoded)
-                val timestampUs = samplesSubmitted * 1_000_000L / SAMPLE_RATE
-                samplesSubmitted += FRAME_SAMPLES
-                if (trySend(EncodedAudioFrame(data, timestampUs, false)).isClosed) break
+                        val encoded = encoder.encode(frame, pcm)
+                        val data = frame.copyOf(encoded)
+                        val timestampUs = samplesSubmitted * 1_000_000L / SAMPLE_RATE
+                        samplesSubmitted += FRAME_SAMPLES
+                        if (trySend(EncodedAudioFrame(data, timestampUs, false)).isClosed) break
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "ALAC capture ended with an error", e)
+                channel.close(e)
+            } finally {
+                channel.close()
             }
         }
 

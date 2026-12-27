@@ -92,4 +92,7 @@
     <string name="error_password_required">Пароль отклонён</string>
     <string name="error_mdns_failed">Не удалось запустить обнаружение mDNS</string>
     <string name="error_pairing_throttled">После неудачных попыток приёмник ограничивает сопряжение. Выключите и снова включите на нём приём AirPlay (или подождите около 30 минут) и повторите.</string>
+    <string name="settings_section_audio">Звук</string>
+    <string name="settings_mute_phone_audio">Отключать звук телефона при трансляции</string>
+    <string name="settings_mute_phone_audio_summary">Отключает звук мультимедиа на телефоне при передаче аудио на приёмник.</string>
 </resources>

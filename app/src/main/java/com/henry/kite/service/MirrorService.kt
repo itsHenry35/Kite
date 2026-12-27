@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -38,19 +39,22 @@ import com.henry.kite.airplay.session.RaopAudioStream
 import com.henry.kite.airplay.session.RaopSession
 import com.henry.kite.airplay.session.SessionState
 import com.henry.kite.capture.AlacAudioEncoder
-import com.henry.kite.capture.AudioFrameSource
 import com.henry.kite.capture.AudioPcmSource
+import com.henry.kite.capture.PlaybackActivity
 import com.henry.kite.capture.ScreenEncoder
 import com.henry.kite.capture.VideoFormat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 /**
  * Runs the mirroring session in the foreground.
@@ -68,7 +72,7 @@ class MirrorService : Service() {
 
     private var projection: MediaProjection? = null
     private var encoder: ScreenEncoder? = null
-    private var audioEncoder: AudioFrameSource? = null
+    private var audioEncoder: AlacAudioEncoder? = null
     private var session: MirrorSession? = null
     private var raopSession: RaopSession? = null
     private var airPlay2Session: AirPlay2Session? = null
@@ -241,13 +245,9 @@ class MirrorService : Service() {
             // The SETUP declares ALAC (ct=2), so the pump must feed ALAC frames.
             val alac = AlacAudioEncoder(projection = mediaProjection)
             audioEncoder = alac
-            audioJob = scope.launch {
-                try {
-                    alac.frames().collect { frame ->
-                        if (!frame.isCodecConfig) stream.send(frame.data)
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Audio pump stopped", e)
+            audioJob = launchAudioPump { activity ->
+                alac.frames(activity).collect { frame ->
+                    if (!frame.isCodecConfig) stream.send(frame.data)
                 }
             }
 
@@ -338,21 +338,43 @@ class MirrorService : Service() {
     private fun launchAlacPump(stream: RaopAudioStream, mediaProjection: MediaProjection): Job {
         val alac = AlacAudioEncoder(projection = mediaProjection)
         audioEncoder = alac
-        return scope.launch {
-            try {
-                alac.frames().collect { frame ->
-                    if (!frame.isCodecConfig) stream.sendAlac(frame.data)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Audio pump stopped", e)
+        return launchAudioPump { activity ->
+            alac.frames(activity).collect { frame ->
+                if (!frame.isCodecConfig) stream.sendAlac(frame.data)
             }
         }
     }
 
     /** L16 PCM pump for receivers that advertised PCM; the caller closes [pcm]. */
-    private fun launchPcmPump(stream: RaopAudioStream, pcm: AudioPcmSource): Job = scope.launch {
+    private fun launchPcmPump(stream: RaopAudioStream, pcm: AudioPcmSource): Job = launchAudioPump { activity ->
+        pcm.frames(activity).collect { chunk -> stream.send(chunk) }
+    }
+
+    private fun launchAudioPump(pump: suspend (PlaybackActivity?) -> Unit): Job = scope.launch {
+        val mutePhone = try {
+            (application as KiteApplication).settingsRepository.current().mutePhoneAudio
+        } catch (e: IOException) {
+            Log.w(TAG, "Could not read phone mute setting", e)
+            false
+        }
+
         try {
-            pcm.frames().collect { chunk -> stream.send(chunk) }
+            val manager = if (mutePhone) getSystemService(AudioManager::class.java) else null
+            if (manager == null) {
+                pump(null)
+            } else {
+                coroutineScope {
+                    val activity = PlaybackActivity()
+                    val monitor = launch { PhoneAudioMute.monitor(manager, activity) }
+                    try {
+                        pump(activity)
+                    } finally {
+                        monitor.cancel()
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Audio pump stopped", e)
         }
@@ -478,13 +500,7 @@ class MirrorService : Service() {
 
             // Start audio feed before video so priming packets arrive first.
             audioJob = audioEncoder?.let { audio ->
-                scope.launch {
-                    try {
-                        pumpAudio(audio, mirrorSession)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Audio feed stopped", e)
-                    }
-                }
+                launchAudioPump { activity -> pumpAudio(audio, mirrorSession, activity) }
             }
 
             // Statistics ticker; cheap enough to run while mirroring.
@@ -538,8 +554,8 @@ class MirrorService : Service() {
         }
     }
 
-    private suspend fun pumpAudio(encoder: AudioFrameSource, session: MirrorSession) {
-        // Modern (macOS) sessions stream ChaCha-sealed AAC-ELD over their own
+    private suspend fun pumpAudio(encoder: AlacAudioEncoder, session: MirrorSession, activity: PlaybackActivity?) {
+        // Modern (macOS) sessions stream ChaCha-sealed ALAC over their own
         // RTP sender; legacy receivers use the AES-CBC AudioStream.
         session.modernAudio?.let { modern ->
             // Refresh the audio TimeAnnounce once per second (doubletake's
@@ -551,7 +567,7 @@ class MirrorService : Service() {
                 }
             }
             try {
-                encoder.frames().collect { frame ->
+                encoder.frames(activity).collect { frame ->
                     if (!frame.isCodecConfig) modern.sendDataFrame(frame.data)
                 }
             } finally {
@@ -561,7 +577,7 @@ class MirrorService : Service() {
         }
         val stream = session.audioStream ?: return
         stream.sendPrimingPackets()
-        encoder.frames().collect { frame ->
+        encoder.frames(activity).collect { frame ->
             if (!frame.isCodecConfig) {
                 stream.sendAudioFrame(frame.data)
             }

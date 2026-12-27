@@ -3,6 +3,7 @@ package com.henry.kite.settings
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -29,6 +30,7 @@ class SettingsRepository(private val context: Context) {
             quality = prefs[KEY_QUALITY].toQuality(),
             frameRate = prefs[KEY_FRAME_RATE].toFrameRate(),
             bitRateMbps = prefs[KEY_BIT_RATE_MBPS] ?: MirrorSettings.BIT_RATE_AUTO,
+            mutePhoneAudio = prefs[KEY_MUTE_PHONE_AUDIO] ?: false,
         )
     }
 
@@ -47,6 +49,8 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setBitRateMbps(value: Int) = edit { it[KEY_BIT_RATE_MBPS] = value }
 
+    suspend fun setMutePhoneAudio(value: Boolean) = edit { it[KEY_MUTE_PHONE_AUDIO] = value }
+
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.settingsDataStore.edit(block)
     }
@@ -59,5 +63,6 @@ class SettingsRepository(private val context: Context) {
         val KEY_QUALITY = stringPreferencesKey("quality")
         val KEY_FRAME_RATE = stringPreferencesKey("frameRate")
         val KEY_BIT_RATE_MBPS = intPreferencesKey("bitRateMbps")
+        val KEY_MUTE_PHONE_AUDIO = booleanPreferencesKey("mutePhoneAudio")
     }
 }

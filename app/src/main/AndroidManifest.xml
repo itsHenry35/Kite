@@ -43,6 +43,7 @@
       AudioRecord.build() throws.
     -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!--
       Doze defers work and parks the Wi-Fi radio, which shows up as multi-second

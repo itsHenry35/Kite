@@ -92,4 +92,7 @@
     <string name="error_password_required">A senha foi rejeitada</string>
     <string name="error_mdns_failed">Falha ao iniciar a descoberta mDNS</string>
     <string name="error_pairing_throttled">O receptor está limitando as tentativas de pareamento após falhas. Desligue e ligue o receptor AirPlay dele (ou aguarde cerca de 30 minutos) e tente novamente.</string>
+    <string name="settings_section_audio">Áudio</string>
+    <string name="settings_mute_phone_audio">Silenciar o celular durante a transmissão</string>
+    <string name="settings_mute_phone_audio_summary">Silencia o som de mídia do celular ao transmitir áudio para um receptor.</string>
 </resources>

@@ -2,6 +2,7 @@ package com.henry.kite.settings
 
 import com.henry.kite.capture.VideoFormat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /**
@@ -11,6 +12,11 @@ import org.junit.Test
  * encoder still rejected anything over 50, crashing at cast time.
  */
 class MirrorSettingsTest {
+
+    @Test
+    fun `phone mute is off by default`() {
+        assertFalse(MirrorSettings().mutePhoneAudio)
+    }
 
     @Test
     fun `slider bounds match the encoder's accepted range`() {

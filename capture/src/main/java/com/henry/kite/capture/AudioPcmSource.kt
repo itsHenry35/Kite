@@ -7,10 +7,10 @@ import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
 import java.io.Closeable
 import android.media.AudioFormat as AndroidAudioFormat
 
@@ -38,7 +38,7 @@ class AudioPcmSource(
     private var isCapturing = false
 
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
-    fun frames(): Flow<ByteArray> = callbackFlow {
+    fun frames(activity: PlaybackActivity? = null): Flow<ByteArray> = callbackFlow {
         val audioRecord = createAudioRecord()
         record = audioRecord
         try {
@@ -49,28 +49,24 @@ class AudioPcmSource(
                 "Capturing PCM ${format.sampleRate}Hz x${format.channelCount}, $chunkBytes-byte chunks",
             )
             val buffer = ByteArray(chunkBytes)
-            while (isCapturing) {
-                val read = runCatching { audioRecord.read(buffer, 0, buffer.size) }.getOrElse { error ->
-                    Log.w(TAG, "AudioRecord read failed", error)
-                    break
-                }
-                if (read == buffer.size) {
-                    trySend(buffer.copyOf())
-                } else if (read > 0) {
-                    trySend(buffer.copyOf(read))
+            while (isCapturing && isActive) {
+                val read = audioRecord.read(buffer, 0, buffer.size)
+                check(read >= 0 || !isCapturing) { "AudioRecord read returned $read" }
+                if (read > 0) {
+                    activity?.onPcm(buffer, read)
+                    if (trySend(buffer.copyOf(read)).isClosed) break
                 }
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start PCM capture", e)
-            close(e)
-        }
-
-        awaitClose {
+            Log.w(TAG, "PCM capture ended with an error", e)
+            channel.close(e)
+        } finally {
             isCapturing = false
             runCatching { audioRecord.stop() }
             runCatching { audioRecord.release() }
             record = null
         }
+        channel.close()
     }.flowOn(Dispatchers.IO)
 
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.

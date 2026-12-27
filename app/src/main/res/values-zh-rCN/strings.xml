@@ -104,4 +104,7 @@
     <string name="error_password_required">密码被拒绝</string>
     <string name="error_mdns_failed">mDNS 启动失败</string>
     <string name="error_pairing_throttled">接收端因多次失败进入限流。请关闭再打开其 AirPlay 接收功能（或等约 30 分钟）后重试。</string>
+    <string name="settings_section_audio">音频</string>
+    <string name="settings_mute_phone_audio">投屏时静音手机</string>
+    <string name="settings_mute_phone_audio_summary">向接收器传输音频时，关闭手机的媒体声音。</string>
 </resources>

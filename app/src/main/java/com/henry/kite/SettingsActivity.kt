@@ -58,6 +58,7 @@ class SettingsActivity : AppCompatActivity() {
                     onSelectQuality = viewModel::setQuality,
                     onSelectFrameRate = viewModel::setFrameRate,
                     onSelectBitRate = viewModel::setBitRateMbps,
+                    onMutePhoneAudioChange = viewModel::setMutePhoneAudio,
                     onRequestBatteryExemption = ::requestBatteryExemption,
                     onShareLogs = ::shareLogs,
                     onOpenSavedReceivers = ::openSavedReceivers,

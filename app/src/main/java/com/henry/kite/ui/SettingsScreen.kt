@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -17,11 +18,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.ListItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
@@ -34,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.henry.kite.R
 import com.henry.kite.settings.FrameRate
@@ -54,6 +58,7 @@ fun SettingsScreen(
     onSelectQuality: (Quality) -> Unit,
     onSelectFrameRate: (FrameRate) -> Unit,
     onSelectBitRate: (Int) -> Unit,
+    onMutePhoneAudioChange: (Boolean) -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onShareLogs: () -> Unit,
     onOpenSavedReceivers: () -> Unit,
@@ -116,6 +121,19 @@ fun SettingsScreen(
                         onClick = { showFrameRatePicker = true },
                     )
                     BitRateRow(settings.bitRateMbps, onSelectBitRate)
+                }
+
+                SettingsSection(title = stringResource(R.string.settings_section_audio)) {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.settings_mute_phone_audio)) },
+                        supportingContent = { Text(stringResource(R.string.settings_mute_phone_audio_summary)) },
+                        trailingContent = { Switch(checked = settings.mutePhoneAudio, onCheckedChange = null) },
+                        modifier = Modifier.toggleable(
+                            value = settings.mutePhoneAudio,
+                            role = Role.Switch,
+                            onValueChange = onMutePhoneAudioChange,
+                        ),
+                    )
                 }
 
                 SettingsSection(title = stringResource(R.string.settings_section_system)) {
