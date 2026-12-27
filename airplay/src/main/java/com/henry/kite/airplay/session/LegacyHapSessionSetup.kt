@@ -49,7 +49,7 @@ internal class LegacyHapSessionSetup(
     suspend fun setup(
         pairing: PairingCredentials,
         sharedSecret: ByteArray,
-        timingPort: Int,
+        timing: TimingServer,
         videoEnabled: Boolean = true,
     ): SetupResult {
         client.sendIdentityHeaders = false
@@ -77,7 +77,7 @@ internal class LegacyHapSessionSetup(
                     timingPeerId = UUID.randomUUID().toString(),
                     localAddress = client.localAddress?.hostAddress ?: hostAddress,
                     timingProtocol = "NTP",
-                    timingPort = timingPort,
+                    timingPort = timing.port,
                     uri = audioUri,
                 ),
             )
@@ -86,6 +86,7 @@ internal class LegacyHapSessionSetup(
             if (controlResponse.isSuccess) {
                 Log.i(TAG, "Control SETUP accepted with NTP timing")
                 acceptedControl = controlResponse
+                timing.probeAdvertisedPort(receiver.address, controlResponse)
                 audioResponse = client.send(
                     ModernSetupRequests.hapAudioSetup(
                         streamConnectionId = audioConnectionId,
@@ -102,7 +103,7 @@ internal class LegacyHapSessionSetup(
                         deviceId = senderId,
                         sessionUuid = sessionUuid,
                         clientName = clientName,
-                        timingPort = timingPort,
+                        timingPort = timing.port,
                         streamConnectionId = audioConnectionId,
                         controlPort = audioControl.localPort,
                         shk = audioShk,
@@ -114,6 +115,7 @@ internal class LegacyHapSessionSetup(
                 throw RtspException("Control SETUP failed without a fallback", controlResponse.statusCode)
             }
 
+            timing.probeAdvertisedPort(receiver.address, audioResponse)
             val audioPorts = audioPorts(audioResponse)
             val eventPort = eventPort(acceptedControl) ?: eventPort(audioResponse) ?: 0
             if (eventPort > 0) {
@@ -137,6 +139,7 @@ internal class LegacyHapSessionSetup(
                         uri = videoUri,
                     ),
                 ).requireSuccess("SETUP (stream)")
+                timing.probeAdvertisedPort(receiver.address, streamResponse)
 
                 val dataPort = dataPort(streamResponse)
                     ?: throw RtspException("SETUP reply carried no dataPort; cannot open the video channel")

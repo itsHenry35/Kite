@@ -30,6 +30,7 @@ class AudioStream(
      * wall-clock time and drop every frame as "invalid ntp_time".
      */
     private val remoteControlPort: Int = 0,
+    private val clock: MirrorClock = MirrorClock(),
 ) : Closeable {
 
     private var socket: DatagramSocket? = null
@@ -103,13 +104,7 @@ class AudioStream(
         packet[3] = 0x04 // The sequence field real senders carry; receivers ignore it.
         val currentTimestamp = rtpTimestamp
         writeInt(packet, 4, currentTimestamp.toInt())
-        // NTP seconds count from 1900, exactly like our TimingServer replies and
-        // doubletake's ntpBootTimestamp. Receivers subtract the 1900 epoch again:
-        // raw Unix seconds underflow their unsigned arithmetic and put the stream
-        // 1.8e19 ns in the future, which GStreamer's sync waits for forever.
-        val nowMillis = System.currentTimeMillis()
-        val ntp = (((nowMillis / 1_000) + NTP_UNIX_OFFSET_SECONDS) shl 32) or
-            (((nowMillis % 1_000) * (1L shl 32) / 1_000) and 0xFFFFFFFFL)
+        val ntp = clock.ntpNow()
         for (i in 0 until 8) {
             packet[8 + i] = (ntp ushr (56 - 8 * i)).toByte()
         }
@@ -233,9 +228,6 @@ class AudioStream(
         private const val SYNC_PACKET_TYPE = 0xD4
         private const val SYNC_PACKET_BYTES = 20
         private const val SYNC_INTERVAL_MS = 1_000L
-
-        /** NTP timestamps count from 1900, not 1970. */
-        private const val NTP_UNIX_OFFSET_SECONDS = 2_208_988_800L
 
         /** UxPlay's expected next-packet lead for ALAC (441 * 175). */
         private const val SYNC_LEAD_SAMPLES = 77_175L

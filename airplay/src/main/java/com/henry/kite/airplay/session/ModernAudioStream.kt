@@ -151,7 +151,7 @@ class ModernAudioStream(
     /**
      * NTP TimeAnnounce (doubletake `sendSyncPacketAt` with timingProtocolNTP):
      * the 20-byte 0xd4 packet carries the playhead RTP position, the current
-     * NTP wall clock and the next RTP position. Media-first TV receivers
+     * NTP timestamp and the next RTP position. Media-first TV receivers
      * (Samsung/LG) use this rather than PTP nanoseconds.
      */
     private fun sendNtpSyncPacket(isFirst: Boolean, lastSentRtp: Int) {
@@ -162,10 +162,7 @@ class ModernAudioStream(
         packet[3] = 0x04
         val playheadRtp = lastSentRtp - latencySamples
         putInt(packet, 4, playheadRtp)
-        val nowMillis = System.currentTimeMillis()
-        val seconds = nowMillis / 1_000 + SECONDS_1900_TO_1970
-        val fraction = (nowMillis % 1_000) * FRACTION_SCALE / 1_000
-        val ntp = (seconds shl 32) or (fraction and 0xFFFFFFFFL)
+        val ntp = clock.ntpNow()
         for (i in 0 until 8) packet[8 + i] = (ntp ushr (56 - 8 * i)).toByte()
         putInt(packet, 16, lastSentRtp)
         controlSocket.send(DatagramPacket(packet, packet.size, remoteAddress, remoteControlPort))
@@ -322,7 +319,5 @@ class ModernAudioStream(
         /** ALAC frame length; the RTP timestamp step. */
         const val SAMPLES_PER_FRAME = 352L
         private const val PRIMARY_PAYLOAD_TYPE = 0x60
-        private const val SECONDS_1900_TO_1970 = 2_208_988_800L
-        private const val FRACTION_SCALE = 4_294_967_296L
     }
 }

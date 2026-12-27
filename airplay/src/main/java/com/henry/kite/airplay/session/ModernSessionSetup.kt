@@ -58,15 +58,16 @@ internal class ModernSessionSetup(
         pairing: PairingCredentials,
         fairPlay: FairPlayKeys?,
         mixedKey: ByteArray,
-        timingPort: Int,
+        timing: TimingServer,
         sharedSecret: ByteArray,
         videoEnabled: Boolean = true,
     ): SetupResult {
-        val control = sendControlSetup(pairing, timingPort)
+        val control = sendControlSetup(pairing, timing.port)
         configureMediaClock(control.response, control.timing)
 
         val hostAddress = receiver.address.hostAddress
         val port = receiver.port
+        if (control.timing == "NTP") timing.probeAdvertisedPort(receiver.address, control.response)
         val eventPort = runCatching {
             BinaryPlistReader.read(control.response.body).asDict()
                 ?.get("eventPort")?.asInt()
@@ -92,6 +93,7 @@ internal class ModernSessionSetup(
                     uri = videoUri,
                 ),
             ).requireSuccess("SETUP (stream)")
+            if (control.timing == "NTP") timing.probeAdvertisedPort(receiver.address, streamResponse)
 
             val dataPort = dataPort(streamResponse)
                 ?: throw RtspException("SETUP reply carried no dataPort; cannot open the video channel")
@@ -107,7 +109,7 @@ internal class ModernSessionSetup(
             )
         }
 
-        val audio = announceAudio(client)
+        val audio = announceAudio(control.timing, timing)
 
         client.sendIdentityHeaders = true
 
@@ -120,7 +122,7 @@ internal class ModernSessionSetup(
      * even for silent sessions). Announce it with a random ChaCha stream key,
      * send the initial TimeAnnounce, and keep the sockets for real audio.
      */
-    private suspend fun announceAudio(client: RtspClient): ModernAudioStream {
+    private suspend fun announceAudio(timingProtocol: String, timing: TimingServer): ModernAudioStream {
         val audioShk = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
         val audioControl = java.net.DatagramSocket().apply { reuseAddress = true }
         val audioData = java.net.DatagramSocket()
@@ -140,6 +142,7 @@ internal class ModernSessionSetup(
                 uri = audioUri,
             ),
         ).requireSuccess("SETUP (audio)")
+        if (timingProtocol == "NTP") timing.probeAdvertisedPort(receiver.address, audioResponse)
 
         val audioPorts = audioPorts(audioResponse)
         val sender = ModernAudioStream(
@@ -151,6 +154,7 @@ internal class ModernSessionSetup(
             streamKey = audioShk,
             clock = clock,
             timelineId = clock.ptpTimelineId(),
+            timingProtocol = timingProtocol,
         )
         sender.start()
 

@@ -1,11 +1,17 @@
 package com.henry.kite.airplay.session
 
 import android.util.Log
+import com.henry.kite.airplay.plist.BinaryPlistReader
+import com.henry.kite.airplay.plist.asDict
+import com.henry.kite.airplay.plist.asInt
+import com.henry.kite.airplay.rtsp.RtspResponse
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.InetAddress
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * The AirPlay NTP timing server the receiver polls during mirroring.
@@ -28,16 +34,20 @@ import java.util.concurrent.atomic.AtomicBoolean
  * written big-endian. The server just echoes bytes and stamps its own clock;
  * the receiver does all the offset/delay math.
  */
-class TimingServer : AutoCloseable {
+class TimingServer(
+    private val timestamp: () -> Long = { airPlayNtpTimestamp(System.currentTimeMillis() * 1_000_000L) },
+) : AutoCloseable {
 
     private var socket: DatagramSocket? = null
     private var thread: Thread? = null
+    private var probeThread: Thread? = null
     private val running = AtomicBoolean(false)
 
     /** The UDP port this server bound to; feed it into the first SETUP's `timingPort`. */
     val port: Int
         get() = socket?.localPort ?: 0
 
+    @Synchronized
     fun start() {
         check(socket == null) { "Already started" }
         val s = DatagramSocket(0)
@@ -51,7 +61,7 @@ class TimingServer : AutoCloseable {
     }
 
     private fun receiveLoop(s: DatagramSocket) {
-        val request = ByteArray(REQUEST_SIZE)
+        val request = ByteArray(PACKET_SIZE)
         while (running.get()) {
             val packet = DatagramPacket(request, request.size)
             try {
@@ -60,38 +70,57 @@ class TimingServer : AutoCloseable {
                 if (running.get()) Log.w(TAG, "Timing receive failed", e)
                 break
             }
-            val response = buildResponse(request)
-            runCatching {
-                s.send(DatagramPacket(response, response.size, packet.address, packet.port))
-            }.onFailure { Log.w(TAG, "Timing send failed", it) }
+            // doubletake's isNTPTimingRequest ignores replies and short datagrams.
+            if (packet.length == PACKET_SIZE && request[0] == HEADER && request[1] == REQUEST) {
+                val response = buildResponse(request)
+                runCatching {
+                    s.send(DatagramPacket(response, response.size, packet.address, packet.port))
+                }.onFailure { Log.w(TAG, "Timing send failed", it) }
+            }
         }
     }
 
     private fun buildResponse(request: ByteArray): ByteArray {
-        val nowNs = System.currentTimeMillis() * 1_000_000L
-        val response = ByteArray(RESPONSE_SIZE)
-        request.copyInto(response, 0, 0, minOf(request.size, response.size))
-        response[0] = 0x80.toByte()
-        response[1] = 0xd3.toByte()
-        // Bytes 8-15: originated timestamp (echo of the client's transmit time).
+        val response = request.copyOf()
+        response[1] = RESPONSE
         request.copyInto(response, 8, 24, 32)
-        // Bytes 16-23: receive timestamp; bytes 24-31: transmit timestamp.
-        putNtpTimestamp(response, 16, nowNs)
-        putNtpTimestamp(response, 24, nowNs)
+        val now = timestamp()
+        ByteBuffer.wrap(response)
+            .putLong(16, now)
+            .putLong(24, now)
         return response
     }
 
-    private fun putNtpTimestamp(buf: ByteArray, offset: Int, nsSince1970: Long) {
-        val seconds = nsSince1970 / NANOS_PER_SECOND + SECONDS_1900_TO_1970
-        val nanos = nsSince1970 % NANOS_PER_SECOND
-        val fraction = (nanos shl 32) / NANOS_PER_SECOND
-        ByteBuffer.wrap(buf, offset, 8).order(ByteOrder.BIG_ENDIAN)
-            .putInt(seconds.toInt())
-            .putInt(fraction.toInt())
+    /** Starts doubletake's sendNTPTimingProbes on the advertised sender port. */
+    @Synchronized
+    fun probe(receiver: InetAddress, receiverPort: Int) {
+        val s = socket ?: return
+        if (receiverPort !in 1..MAX_PORT || probeThread != null) return
+        probeThread = thread(name = "kite-timing-probe", isDaemon = true) {
+            try {
+                for (sequence in 1..PROBE_COUNT) {
+                    if (sequence > 1) Thread.sleep(PROBE_INTERVAL_MS)
+                    val request = ByteArray(PACKET_SIZE)
+                    request[0] = HEADER
+                    request[1] = REQUEST
+                    ByteBuffer.wrap(request)
+                        .putShort(2, sequence.toShort())
+                        .putLong(24, timestamp())
+                    s.send(DatagramPacket(request, request.size, receiver, receiverPort))
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            } catch (e: IOException) {
+                if (!s.isClosed) Log.w(TAG, "Timing probe failed", e)
+            }
+        }
     }
 
+    @Synchronized
     override fun close() {
         running.set(false)
+        probeThread?.interrupt()
+        probeThread = null
         runCatching { socket?.close() }
         socket = null
         thread = null
@@ -100,9 +129,30 @@ class TimingServer : AutoCloseable {
 
     private companion object {
         const val TAG = "TimingServer"
-        const val REQUEST_SIZE = 32
-        const val RESPONSE_SIZE = 32
-        const val NANOS_PER_SECOND = 1_000_000_000L
-        const val SECONDS_1900_TO_1970 = 2_208_988_800L
+        const val PACKET_SIZE = 32
+        const val HEADER: Byte = -128 // 0x80
+        const val REQUEST: Byte = -46 // 0xd2
+        const val RESPONSE: Byte = -45 // 0xd3
+        const val MAX_PORT = 65_535
+        const val PROBE_COUNT = 3
+        const val PROBE_INTERVAL_MS = 100L
     }
 }
+
+/** Observes the receiver's optional timing port on any successful NTP SETUP. */
+internal fun TimingServer.probeAdvertisedPort(receiver: InetAddress, response: RtspResponse) {
+    val receiverPort = runCatching {
+        BinaryPlistReader.read(response.body).asDict()?.get("timingPort")?.asInt()
+    }.getOrNull() ?: return
+    probe(receiver, receiverPort)
+}
+
+/** Encodes seconds from the supplied clock with the AirPlay NTP epoch offset. */
+internal fun airPlayNtpTimestamp(nanos: Long): Long {
+    val seconds = Math.floorDiv(nanos, NANOS_PER_SECOND) + SECONDS_1900_TO_1970
+    val fraction = (Math.floorMod(nanos, NANOS_PER_SECOND) shl 32) / NANOS_PER_SECOND
+    return (seconds shl 32) or fraction
+}
+
+private const val NANOS_PER_SECOND = 1_000_000_000L
+private const val SECONDS_1900_TO_1970 = 2_208_988_800L

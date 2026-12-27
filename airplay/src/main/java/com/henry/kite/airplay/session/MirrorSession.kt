@@ -200,7 +200,7 @@ class MirrorSession(
 
             // The receiver polls this for clock sync; without it frames get a
             // zero local timestamp and never render.
-            val timing = TimingServer().also { it.start() }
+            val timing = TimingServer(clock::ntpNow).also { it.start() }
             timingServer = timing
 
             // Encrypted HAP receivers use the pair-verify secret for media when
@@ -225,7 +225,7 @@ class MirrorSession(
                     activeCredentials!!,
                     fairPlay,
                     mixedKey,
-                    timing.port,
+                    timing,
                     keys?.sharedSecret ?: ByteArray(0),
                     videoEnabled = videoEnabled,
                 )
@@ -248,7 +248,7 @@ class MirrorSession(
                 val result = setup.setup(
                     activeCredentials!!,
                     keys.sharedSecret,
-                    timing.port,
+                    timing,
                     videoEnabled = videoEnabled,
                 )
                 eventChannel = result.eventChannel
@@ -265,7 +265,7 @@ class MirrorSession(
                 dataStream = setupLegacySession(
                     client,
                     deviceId,
-                    timing.port,
+                    timing,
                     keysForLegacy,
                     width,
                     height,
@@ -674,24 +674,25 @@ class MirrorSession(
     private suspend fun setupLegacySession(
         client: RtspClient,
         deviceId: String,
-        timingPort: Int,
+        timing: TimingServer,
         fairPlay: FairPlayKeys,
         width: Int,
         height: Int,
         frameRate: Int,
     ): MirrorStream {
         val streamConnectionId = Random.nextLong(1, Long.MAX_VALUE)
-        sendAuthorized(
+        val sessionResponse = sendAuthorized(
             client,
             SetupRequests.sessionSetup(
                 deviceId = deviceId,
                 sessionUuid = sessionUuid,
                 clientName = clientName,
-                timingPort = timingPort,
+                timingPort = timing.port,
                 eiv = fairPlay.eiv,
                 ekey = fairPlay.ekey,
             ),
         ).requireSuccess("SETUP (session)")
+        timing.probeAdvertisedPort(receiver.address, sessionResponse)
 
         val streamResponse = sendAuthorized(
             client,
@@ -704,12 +705,13 @@ class MirrorSession(
                 frameRate = frameRate,
             ),
         ).requireSuccess("SETUP (stream)")
+        timing.probeAdvertisedPort(receiver.address, streamResponse)
 
         val dataPort = parseDataPort(streamResponse)
             ?: throw RtspException("SETUP reply carried no dataPort; cannot open the video channel")
         Log.i(TAG, "Resolved dataPort = $dataPort (streamConnectionId=$streamConnectionId)")
 
-        setUpAudio(client, deviceId, streamConnectionId, fairPlay)
+        setUpAudio(client, deviceId, streamConnectionId, fairPlay, timing)
 
         sendAuthorized(client, SetupRequests.record(deviceId, sessionUuid)).requireSuccess("RECORD")
 
@@ -733,6 +735,7 @@ class MirrorSession(
         deviceId: String,
         streamConnectionId: Long,
         fairPlay: FairPlayKeys,
+        timing: TimingServer,
     ) {
         runCatching {
             val control = AudioControlServer().also { it.start() }
@@ -747,6 +750,7 @@ class MirrorSession(
                     controlPort = control.port,
                 ),
             ).requireSuccess("SETUP (audio)")
+            timing.probeAdvertisedPort(receiver.address, response)
 
             val audioPort = parseDataPort(response)
                 ?: throw RtspException("Audio SETUP reply carried no dataPort")
@@ -762,6 +766,7 @@ class MirrorSession(
                 cipher = AudioCipher(streamMasterKey(fairPlay), fairPlay.eiv),
                 samplesPerFrame = 352,
                 remoteControlPort = receiverControlPort,
+                clock = clock,
             )
             stream.connect()
             // Resend requests arrive on the control channel; the stream answers

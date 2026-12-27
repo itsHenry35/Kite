@@ -107,6 +107,7 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
         val serverPort = setupTransportPort(setup, "server_port")
             ?: throw RtspException("SETUP reply had no server_port: ${setup["Transport"]}")
         val receiverControlPort = setupTransportPort(setup, "control_port") ?: 0
+        setupTransportPort(setup, "timing_port")?.let { timingServer.probe(receiver.address, it) }
         val sessionHeader = setup["Session"]
 
         sendAuthorized("RECORD", sessionUri) {
