@@ -32,6 +32,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setBitRateMbps(value: Int) = viewModelScope.launch { repository.setBitRateMbps(value) }
 
+    fun setMutePhoneAudio(value: Boolean) = viewModelScope.launch { repository.setMutePhoneAudio(value) }
+
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L
     }

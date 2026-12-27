@@ -34,9 +34,11 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
     @Volatile
     private var isCapturing = false
 
+    override fun frames(): Flow<EncodedAudioFrame> = frames(null)
+
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
     @Suppress("LoopWithTooManyJumpStatements") // read-failure, short-read, and channel-closed exits
-    override fun frames(): Flow<EncodedAudioFrame> = callbackFlow {
+    fun frames(activity: PlaybackActivity?): Flow<EncodedAudioFrame> = callbackFlow {
         isCapturing = true
 
         val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
@@ -77,6 +79,7 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
                     break
                 }
                 if (read < frameBytes) continue
+                activity?.onPcm(pcm, read)
 
                 val encoded = encoder.encode(frame, pcm)
                 val data = frame.copyOf(encoded)

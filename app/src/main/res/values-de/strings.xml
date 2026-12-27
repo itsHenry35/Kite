@@ -92,4 +92,7 @@
     <string name="error_password_required">Passwort wurde abgelehnt</string>
     <string name="error_mdns_failed">mDNS-Ermittlung konnte nicht gestartet werden</string>
     <string name="error_pairing_throttled">Der Empfänger drosselt Kopplungsversuche nach Fehlern. Schalte den AirPlay-Empfang aus und wieder ein (oder warte ca. 30 Minuten) und versuche es erneut.</string>
+    <string name="settings_section_audio">Audio</string>
+    <string name="settings_mute_phone_audio">Handy beim Streamen stummschalten</string>
+    <string name="settings_mute_phone_audio_summary">Medienton am Handy stummschalten, während Audio an einen Empfänger gesendet wird.</string>
 </resources>
