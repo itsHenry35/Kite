@@ -107,6 +107,7 @@ class ScreenEncoder(
 
         val encoder = MediaCodec.createEncoderByType(MIME_H264)
         codec = encoder
+        val frames = VideoFrameQueue({ trySend(it).isSuccess }, ::requestKeyFrame)
 
         val callbackHandler = object : MediaCodec.Callback() {
             override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
@@ -115,9 +116,10 @@ class ScreenEncoder(
 
             override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
                 try {
+                    if (codec !== this@ScreenEncoder.codec) return
                     val buffer = codec.getOutputBuffer(index)
                     if (buffer != null && info.size > 0) {
-                        emit(buffer, info)?.let { trySend(it) }
+                        emit(buffer, info)?.let(frames::submit)
                     }
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "Output buffer $index went away", e)
@@ -304,13 +306,15 @@ class ScreenEncoder(
 
     /** Adjusts bitrate mid-session; used when the send queue starts backing up. */
     fun setBitRate(bitsPerSecond: Int) {
-        runCatching {
-            codec?.setParameters(
-                android.os.Bundle().apply {
-                    putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitsPerSecond)
-                },
-            )
-        }.onFailure { Log.w(TAG, "Bitrate change failed", it) }
+        handler?.post {
+            runCatching {
+                codec?.setParameters(
+                    android.os.Bundle().apply {
+                        putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitsPerSecond)
+                    },
+                )
+            }.onFailure { Log.w(TAG, "Bitrate change failed", it) }
+        }
     }
 
     private fun emit(buffer: ByteBuffer, info: MediaCodec.BufferInfo): EncodedFrame? {

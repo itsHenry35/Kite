@@ -12,6 +12,8 @@ import com.henry.kite.airplay.plist.asLong
 import com.henry.kite.airplay.rtsp.RtspClient
 import com.henry.kite.airplay.rtsp.RtspException
 import com.henry.kite.airplay.rtsp.RtspResponse
+import java.io.IOException
+import java.net.DatagramSocket
 import java.util.UUID
 import kotlin.random.Random
 
@@ -27,6 +29,7 @@ internal class ModernSessionSetup(
     private val sessionUuid: String,
     private val clientName: String,
     private val clock: MirrorClock,
+    private val timingProtocol: String = preferredMirrorTiming(receiver.features, receiver.sourceVersion),
 ) {
 
     class SetupResult(
@@ -51,7 +54,6 @@ internal class ModernSessionSetup(
         val timing: String,
         val skipRecord: Boolean,
         val controlUri: String,
-        val connectionId: Long,
     )
 
     suspend fun setup(
@@ -63,20 +65,11 @@ internal class ModernSessionSetup(
         videoEnabled: Boolean = true,
     ): SetupResult {
         val control = sendControlSetup(pairing, timing.port)
-        configureMediaClock(control.response, control.timing)
+        connectEventChannel(control, sharedSecret)
 
         val hostAddress = receiver.address.hostAddress
         val port = receiver.port
         if (control.timing == "NTP") timing.probeAdvertisedPort(receiver.address, control.response)
-        val eventPort = runCatching {
-            BinaryPlistReader.read(control.response.body).asDict()
-                ?.get("eventPort")?.asInt()
-        }.getOrNull() ?: 0
-        if (eventPort > 0) {
-            eventChannel = EventChannel.connect(receiver.address, eventPort, sharedSecret, clock)
-        } else {
-            Log.i(TAG, "Receiver published no eventPort; continuing without the event channel")
-        }
 
         // Video is phase 3 of the modern session; audio (phase 2) is a valid
         // stopping point — sound-only sessions end here with no video SETUP.
@@ -103,7 +96,6 @@ internal class ModernSessionSetup(
                 port = dataPort,
                 cipher = null,
                 chacha = ChaChaFrameCipher(sharedSecret, videoConnectionId),
-                timelineId = clock.ptpTimelineId(),
                 modern = true,
                 clock = clock,
             )
@@ -116,6 +108,27 @@ internal class ModernSessionSetup(
         return SetupResult(stream, control.skipRecord, control.controlUri, audioUri, audio)
     }
 
+    private suspend fun connectEventChannel(control: ControlResult, sharedSecret: ByteArray) {
+        val asyncPtp = control.timing == "PTP" && !configureMediaClock(control.response)
+        val info = runCatching { BinaryPlistReader.read(control.response.body).asDict() }.getOrNull()
+        if (asyncPtp && info?.get("asyncPTPClockConfig").asBool() != true) {
+            throw PtpUnavailableException("Receiver did not establish a PTP clock", control.controlUri)
+        }
+        val eventPort = info?.get("eventPort").asInt() ?: 0
+        eventChannel = openEvents(eventPort, sharedSecret, asyncPtp)
+        if (asyncPtp && (eventChannel == null || !clock.awaitPtpAnchor(ASYNC_PTP_TIMEOUT_MS))) {
+            throw PtpUnavailableException("Receiver did not publish its asynchronous PTP clock", control.controlUri)
+        }
+    }
+
+    private fun openEvents(port: Int, sharedSecret: ByteArray, asyncPtp: Boolean): EventChannel? = try {
+        EventChannel.connect(receiver.address, port, sharedSecret, clock, asyncPtp)
+    } catch (e: IOException) {
+        if (!asyncPtp) throw e
+        Log.w(TAG, "Could not open the asynchronous PTP event channel", e)
+        null
+    }
+
     /**
      * The macOS session pipeline advances past the first video frame only once
      * the screen-audio stream exists (doubletake always creates it in phase 2,
@@ -123,9 +136,28 @@ internal class ModernSessionSetup(
      * send the initial TimeAnnounce, and keep the sockets for real audio.
      */
     private suspend fun announceAudio(timingProtocol: String, timing: TimingServer): ModernAudioStream {
+        val audioControl = DatagramSocket().apply { reuseAddress = true }
+        try {
+            val audioData = DatagramSocket()
+            try {
+                return configureAudio(timingProtocol, timing, audioControl, audioData)
+            } catch (e: Exception) {
+                audioData.close()
+                throw e
+            }
+        } catch (e: Exception) {
+            audioControl.close()
+            throw e
+        }
+    }
+
+    private suspend fun configureAudio(
+        timingProtocol: String,
+        timing: TimingServer,
+        audioControl: DatagramSocket,
+        audioData: DatagramSocket,
+    ): ModernAudioStream {
         val audioShk = ByteArray(32).also(java.security.SecureRandom()::nextBytes)
-        val audioControl = java.net.DatagramSocket().apply { reuseAddress = true }
-        val audioData = java.net.DatagramSocket()
         // doubletake gives the audio stream its own connection id and shares it
         // between the SETUP URI path and the descriptor's streamConnectionID.
         // RECORD and SET_PARAMETER also share this URI (doubletake sends them
@@ -134,17 +166,18 @@ internal class ModernSessionSetup(
         // defaulted to.
         val audioConnectionId = kotlin.random.Random.nextLong(1, Long.MAX_VALUE)
         audioUri = "rtsp://${receiver.address.hostAddress}:${receiver.port}/$audioConnectionId"
-        val audioResponse = client.send(
+        val audioResponse = negotiateAudioSetup(receiver.features, client::send) { layout ->
             ModernSetupRequests.modernAudioSetup(
                 streamConnectionId = audioConnectionId,
                 shk = audioShk,
                 controlPort = audioControl.localPort,
                 uri = audioUri,
-            ),
-        ).requireSuccess("SETUP (audio)")
+                layout = layout,
+            )
+        }.requireSuccess("SETUP (audio)")
         if (timingProtocol == "NTP") timing.probeAdvertisedPort(receiver.address, audioResponse)
 
-        val audioPorts = audioPorts(audioResponse)
+        val audioPorts = audioResponse.audioSetupPorts()
         val sender = ModernAudioStream(
             remoteAddress = receiver.address,
             remoteDataPort = audioPorts.dataPort,
@@ -153,7 +186,6 @@ internal class ModernSessionSetup(
             controlSocket = audioControl,
             streamKey = audioShk,
             clock = clock,
-            timelineId = clock.ptpTimelineId(),
             timingProtocol = timingProtocol,
         )
         sender.start()
@@ -161,10 +193,7 @@ internal class ModernSessionSetup(
         // Real senders set the receiver volume after the audio SETUP — twice
         // in captured pcaps, on the audio URI itself. Without this the Mac
         // may start the stream muted.
-        repeat(2) {
-            client.send(ModernSetupRequests.modernVolume(audioUri))
-                .requireSuccess("SET_PARAMETER (volume)")
-        }
+        client.setInitialMirrorVolume(audioUri)
         Log.i(
             TAG,
             "Screen-audio stream ready: data=" + audioPorts.dataPort + " ctrl=" + audioPorts.controlPort,
@@ -173,9 +202,8 @@ internal class ModernSessionSetup(
     }
 
     /**
-     * Sends the control SETUP, trying PTP first and NTP when the receiver
-     * refuses. Identity headers stay off: macOS rejects the session form with
-     * them present (doubletake sends none).
+     * Sends one control SETUP on this authenticated connection. The caller can
+     * retry with NTP on a fresh connection after an explicit PTP failure.
      */
     private suspend fun sendControlSetup(pairing: PairingCredentials, timingPort: Int): ControlResult {
         client.sendIdentityHeaders = false
@@ -189,41 +217,28 @@ internal class ModernSessionSetup(
 
         val controlConnectionId = Random.nextLong(1, Long.MAX_VALUE)
         val controlUri = "rtsp://$hostAddress:$port/$controlConnectionId"
-        var controlResponse: RtspResponse? = null
-        var controlTiming = ""
-        var skipRecord = false
-        for (timingProtocol in listOf("PTP", "NTP")) {
-            val attempt = client.send(
-                ModernSetupRequests.modernSessionSetup(
-                    deviceId = senderId,
-                    sessionUuid = sessionUuid,
-                    clientName = clientName,
-                    timingPeerId = UUID.randomUUID().toString(),
-                    localAddress = client.localAddress?.hostAddress ?: hostAddress,
-                    timingProtocol = timingProtocol,
-                    timingPort = timingPort,
-                    uri = controlUri,
-                ),
-            )
-            if (attempt.isSuccess) {
-                controlResponse = attempt
-                controlTiming = timingProtocol
-                Log.i(TAG, "Control SETUP accepted with $timingProtocol timing")
-                break
-            }
-            Log.w(
-                TAG,
-                "Control SETUP rejected with $timingProtocol timing " +
-                    "(${attempt.statusCode}); body=${attempt.body.toHex()}",
-            )
+        val response = client.send(
+            ModernSetupRequests.modernSessionSetup(
+                deviceId = senderId,
+                sessionUuid = sessionUuid,
+                clientName = clientName,
+                timingPeerId = UUID.randomUUID().toString(),
+                localAddress = client.localAddress?.hostAddress ?: hostAddress,
+                timingProtocol = timingProtocol,
+                timingPort = timingPort,
+                uri = controlUri,
+            ),
+        )
+        if (timingProtocol == "PTP" && isSetupOrderRejected(response.statusCode)) {
+            throw PtpUnavailableException("Receiver rejected PTP SETUP (${response.statusCode})")
         }
-        val finalControl = controlResponse
-            ?: throw RtspException("Receiver rejected control SETUP with both PTP and NTP timing", 400)
-        skipRecord = runCatching {
-            BinaryPlistReader.read(finalControl.body).asDict()
+        response.requireSuccess("SETUP (control, $timingProtocol)")
+        Log.i(TAG, "Control SETUP accepted with $timingProtocol timing")
+        val skipRecord = runCatching {
+            BinaryPlistReader.read(response.body).asDict()
                 ?.get("skipRecord")?.asBool()
         }.getOrNull() ?: false
-        return ControlResult(finalControl, controlTiming, skipRecord, controlUri, controlConnectionId)
+        return ControlResult(response, timingProtocol, skipRecord, controlUri)
     }
 
     /**
@@ -232,24 +247,20 @@ internal class ModernSessionSetup(
      * received+processing from the private timestamp headers. NTP sessions
      * stay on the local clock.
      */
-    private fun configureMediaClock(response: RtspResponse, timingProtocol: String) {
-        val receivedMs = response["X-Apple-RequestReceivedTimestamp"]?.toLongOrNull()
-        val processingMs = response["X-Apple-ProcessingTime"]?.toLongOrNull()
+    private fun configureMediaClock(response: RtspResponse): Boolean {
+        val receivedMs = response["X-Apple-RequestReceivedTimestamp"]?.toLongOrNull() ?: return false
+        val processingMs = response["X-Apple-ProcessingTime"]?.toLongOrNull() ?: return false
         val clockId = runCatching {
             BinaryPlistReader.read(response.body).asDict()
                 ?.get("timingPeerInfo").asDict()?.get("ClockID")?.asLong()
         }.getOrNull()
-        val clockUsable = timingProtocol == "PTP" && clockId != null && clockId != 0L
-        val headerTimesUsable = receivedMs != null && processingMs != null
-        if (!(clockUsable && headerTimesUsable)) {
-            Log.w(TAG, "Control SETUP omitted PTP clock info; staying on the local clock")
-            return
-        }
+        if (clockId == null || clockId == 0L) return false
         val anchorMs = receivedMs + processingMs
         val seconds = anchorMs / 1_000
         val fraction = (anchorMs % 1_000) * 4_294_967_296L / 1_000
         clock.configurePtpAnchor((seconds shl 32) or (fraction and 0xFFFFFFFFL), clockId, System.nanoTime())
         Log.i(TAG, "PTP anchor set: timeline=0x%016x anchor=%dms".format(clockId, anchorMs))
+        return true
     }
 
     private fun dataPort(response: RtspResponse): Int? {
@@ -257,23 +268,6 @@ internal class ModernSessionSetup(
         val stream = plist.asDict()?.get("streams").asArray()?.firstOrNull().asDict() ?: return null
         return stream["dataPort"].asInt()
     }
-
-    /** Receiver-side audio ports from the audio SETUP response's streamConnections. */
-    private fun audioPorts(response: RtspResponse): AudioPorts {
-        val plist = runCatching { BinaryPlistReader.read(response.body) }.getOrNull()
-        val stream = plist?.asDict()?.get("streams").asArray()?.firstOrNull().asDict()
-        val connections = stream?.get("streamConnections").asDict()
-        val rtp = connections?.get("streamConnectionTypeRTP").asDict()
-        val rtcp = connections?.get("streamConnectionTypeRTCP").asDict()
-        return AudioPorts(
-            dataPort = rtp?.get("streamConnectionKeyPort")?.asInt()
-                ?: throw RtspException("Audio SETUP reply carried no RTP dataPort"),
-            controlPort = rtcp?.get("streamConnectionKeyPort")?.asInt()
-                ?: throw RtspException("Audio SETUP reply carried no RTCP controlPort"),
-        )
-    }
-
-    private class AudioPorts(val dataPort: Int, val controlPort: Int)
 
     /** Converts a UUID to a stable locally-administered MAC form (doubletake). */
     private fun senderDeviceId(id: String): String {
@@ -292,5 +286,6 @@ internal class ModernSessionSetup(
 
     private companion object {
         const val TAG = "ModernSessionSetup"
+        const val ASYNC_PTP_TIMEOUT_MS = 2_000L
     }
 }

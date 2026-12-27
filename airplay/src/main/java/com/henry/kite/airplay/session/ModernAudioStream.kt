@@ -5,7 +5,6 @@ import com.henry.kite.airplay.crypto.OriginalChaCha20Poly1305
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -21,8 +20,8 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * Every packet appends its 8-byte nonce (little-endian packet counter) after
  * the tag; the AAD is the RTP timestamp + SSRC (header[4:12]), and the seal
- * itself runs under that same counter nonce. The RTP timestamp advances 352
- * samples per frame from a random 32-bit epoch.
+ * itself runs under that same counter nonce. The first RTP packet advances the
+ * RECORD origin by one ALAC frame and later packets follow the capture clock.
  * TimeAnnounce sync packets (PT 0xd7) map the RTP position onto the receiver's
  * PTP timeline. A history ring answers the receiver's 0xd5 retransmit requests
  * with 0xd6 responses on the control socket.
@@ -35,7 +34,6 @@ class ModernAudioStream(
     private val controlSocket: DatagramSocket,
     private val streamKey: ByteArray,
     private val clock: MirrorClock,
-    private val timelineId: Long,
     /** PTP uses the 28-byte TimeAnnounce; NTP uses the legacy 20-byte form. */
     private val timingProtocol: String = "PTP",
 ) {
@@ -43,7 +41,7 @@ class ModernAudioStream(
     // Mirroring audio RTP uses SSRC=0 (doubletake); the receiver does not
     // correlate audio by SSRC and working captures carry all-zero here.
     private val ssrc = 0
-    private val rtpTime = AtomicLong(java.security.SecureRandom().nextLong() and 0xFFFFFFFFL)
+    private val rtpClock = MirrorAudioRtpClock()
     private val seq = AtomicLong(1)
     private val nonceCounter = AtomicLong(0)
     private val latencySamples = 3748
@@ -57,7 +55,7 @@ class ModernAudioStream(
     private val redundancyLock = Any()
 
     /** Guards the one-time initial TimeAnnounce at the first real frame. */
-    private val announcedFirst = AtomicBoolean(false)
+    private val syncClock = AudioSyncClock()
 
     private val framesSent = AtomicLong(0)
     private val bytesSent = AtomicLong(0)
@@ -84,7 +82,7 @@ class ModernAudioStream(
             while (!controlSocket.isClosed) {
                 val packet = DatagramPacket(buf, buf.size)
                 runCatching { controlSocket.receive(packet) }.onFailure { return@Thread }
-                answerRetransmit(packet.data, packet.address, packet.port)
+                answerRetransmit(packet.data.copyOf(packet.length), packet.address, packet.port)
             }
         }.apply {
             isDaemon = true
@@ -110,10 +108,8 @@ class ModernAudioStream(
         }.start()
     }
 
-    fun refreshSync() {
-        // Before the first frame there is no anchored mapping to refresh.
-        if (!announcedFirst.get()) return
-        sendSyncPacket(isFirst = false)
+    private fun refreshSync() {
+        syncClock.at(System.nanoTime())?.let { sendSyncPacket(it, isFirst = false) }
     }
 
     /**
@@ -122,23 +118,20 @@ class ModernAudioStream(
      * the clock value as PTP NANOSECONDS (doubletake ptpNanoseconds), not the
      * wire's usual 32.32 compact form.
      */
-    fun sendSyncPacket(isFirst: Boolean) {
-        // rtpTime points at the NEXT frame (getAndAdd reserves each frame's
-        // position); the last sent frame is one step back, matching doubletake
-        // keeping as.rtpTime on the newest transmitted frame.
-        val lastSentRtp = rtpTime.get().toInt() - SAMPLES_PER_FRAME.toInt()
+    private fun sendSyncPacket(anchor: AudioSyncClock.Anchor, isFirst: Boolean) {
         if (timingProtocol == "NTP") {
-            sendNtpSyncPacket(isFirst, lastSentRtp)
+            sendNtpSyncPacket(isFirst, anchor)
             return
         }
+        val (networkTime, timelineId) = clock.ptpAt(anchor.capturedAtNanos)
+        if (timelineId == 0L) return
         val packet = ByteArray(28)
         packet[0] = if (isFirst) 0x90.toByte() else 0x80.toByte() // V=2, X=1 on the first
         packet[1] = 0xd7.toByte() // TimeAnnounce, PTP flavour
         packet[2] = 0x00
         packet[3] = 0x04 // seq field is constant 4 in working captures
-        val playheadRtp = lastSentRtp - latencySamples
+        val playheadRtp = anchor.rtp - latencySamples
         for (i in 0 until 4) packet[4 + i] = (playheadRtp shr (24 - 8 * i)).toByte()
-        val networkTime = clock.now()
         val seconds = networkTime ushr 32
         val fraction = networkTime and 0xFFFFFFFFL
         val ptpNanos = seconds * 1_000_000_000L + (fraction * 1_000_000_000L shr 32)
@@ -154,17 +147,17 @@ class ModernAudioStream(
      * NTP timestamp and the next RTP position. Media-first TV receivers
      * (Samsung/LG) use this rather than PTP nanoseconds.
      */
-    private fun sendNtpSyncPacket(isFirst: Boolean, lastSentRtp: Int) {
+    private fun sendNtpSyncPacket(isFirst: Boolean, anchor: AudioSyncClock.Anchor) {
         val packet = ByteArray(20)
         packet[0] = if (isFirst) 0x90.toByte() else 0x80.toByte()
         packet[1] = 0xd4.toByte()
         packet[2] = 0x00
         packet[3] = 0x04
-        val playheadRtp = lastSentRtp - latencySamples
+        val playheadRtp = anchor.rtp - latencySamples
         putInt(packet, 4, playheadRtp)
-        val ntp = clock.ntpNow()
+        val ntp = clock.ntpAt(anchor.capturedAtNanos)
         for (i in 0 until 8) packet[8 + i] = (ntp ushr (56 - 8 * i)).toByte()
-        putInt(packet, 16, lastSentRtp)
+        putInt(packet, 16, anchor.rtp)
         controlSocket.send(DatagramPacket(packet, packet.size, remoteAddress, remoteControlPort))
     }
 
@@ -172,10 +165,8 @@ class ModernAudioStream(
         for (i in 0 until 4) target[offset + i] = (value ushr (24 - 8 * i)).toByte()
     }
 
-    fun sendDataFrame(frame: ByteArray) {
-        // RTP advances one ELD frame per frame (doubletake frameRTP += spf);
-        // the first frame uses the random epoch itself.
-        val rtp = rtpTime.getAndAdd(SAMPLES_PER_FRAME).toInt()
+    fun sendDataFrame(frame: ByteArray, capturedAtNanos: Long, sourcePosition: Long?) {
+        val rtp = rtpClock.next(sourcePosition)
         val seqNum = seq.getAndIncrement().toInt()
 
         // Sealed primary (PT 0x60): ChaCha20-Poly1305 64x64, AAD = RTP
@@ -192,13 +183,17 @@ class ModernAudioStream(
             aad = header.copyOfRange(4, 12),
             plaintext = frame,
         )
-        val primary = header + sealed + nonce
+        val primary = ByteArray(header.size + sealed.size + nonce.size)
+        header.copyInto(primary)
+        sealed.copyInto(primary, header.size)
+        nonce.copyInto(primary, header.size + sealed.size)
 
         // First real frame: anchor the RTP↔timeline mapping right now, so the
         // announced playhead is ~one latency window ahead of actual arrival
         // (doubletake announces at the first frame's PTS, never before).
-        if (announcedFirst.compareAndSet(false, true)) {
-            sendSyncPacket(isFirst = true)
+        val first = syncClock.latest == null
+        if (syncClock.update(rtp, capturedAtNanos)) {
+            syncClock.latest?.let { sendSyncPacket(it, isFirst = first) }
         }
 
         // The newest frame plus up to two previous ones, oldest first, each an
@@ -234,7 +229,7 @@ class ModernAudioStream(
             bytesSent.addAndGet(primary.size.toLong())
         }
         synchronized(historyLock) {
-            history[seqNum] = HistoryEntry(primary, frame, rtp)
+            history[seqNum and 0xFFFF] = HistoryEntry(primary, frame, rtp)
             while (history.size > RETRANSMIT_HISTORY) {
                 history.remove(history.keys.first())
             }
@@ -319,5 +314,25 @@ class ModernAudioStream(
         /** ALAC frame length; the RTP timestamp step. */
         const val SAMPLES_PER_FRAME = 352L
         private const val PRIMARY_PAYLOAD_TYPE = 0x60
+    }
+}
+
+/** doubletake StreamAudio and audioRTPClock, starting one frame past RECORD's zero RTP time. */
+internal class MirrorAudioRtpClock {
+    private var nextRtp = ModernAudioStream.SAMPLES_PER_FRAME.toInt()
+    private var lastSourcePosition: Long? = null
+
+    fun next(sourcePosition: Long?): Int {
+        val previous = lastSourcePosition
+        val frameSize = ModernAudioStream.SAMPLES_PER_FRAME
+        val gap = if (sourcePosition != null && previous != null) {
+            (sourcePosition - previous - frameSize).coerceAtLeast(0L).toInt()
+        } else {
+            0
+        }
+        val rtp = nextRtp + gap
+        nextRtp = rtp + frameSize.toInt()
+        lastSourcePosition = sourcePosition
+        return rtp
     }
 }

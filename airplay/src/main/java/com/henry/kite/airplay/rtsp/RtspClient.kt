@@ -15,6 +15,7 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.UUID
 
 /**
@@ -107,6 +108,24 @@ class RtspClient(
         lock.withLock { sendLocked(request) }
     }
 
+    /** A timed-out response invalidates the shared RTSP connection. */
+    internal suspend fun sendWithReadTimeout(request: RtspRequest, readTimeoutMs: Int): RtspResponse =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val connection = checkNotNull(socket)
+                val previousTimeout = connection.soTimeout
+                connection.soTimeout = readTimeoutMs
+                try {
+                    sendLocked(request)
+                } catch (e: SocketTimeoutException) {
+                    close()
+                    throw e
+                } finally {
+                    if (!connection.isClosed) connection.soTimeout = previousTimeout
+                }
+            }
+        }
+
     /**
      * Writes [request] without waiting for a response — for TEARDOWN on stop,
      * where blocking up to the read timeout on the caller's thread (the main
@@ -114,14 +133,22 @@ class RtspClient(
      * the socket closes, so an unread response is harmless.
      */
     fun writeOnly(request: RtspRequest) {
-        val out = rawOutput ?: return
+        if (!lock.tryLock()) return
         try {
+            val out = rawOutput ?: return
             val wire = withPreemptiveAuth(request)
-            val cseq = 0 // the request is terminal; the receiver closes anyway
-            out.write(wire.encode(cseq, defaultHeaders()))
-            out.flush()
+            val payload = wire.encode(++cseq, defaultHeaders())
+            val cipher = encrypted
+            if (cipher == null) {
+                out.write(payload)
+                out.flush()
+            } else {
+                cipher.write(payload)
+            }
         } catch (e: Exception) {
             Log.d(TAG, "write-only ${request.method} failed: ${e.message}")
+        } finally {
+            lock.unlock()
         }
     }
 

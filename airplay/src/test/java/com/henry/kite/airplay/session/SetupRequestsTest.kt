@@ -101,6 +101,22 @@ class SetupRequestsTest {
     }
 
     @Test
+    fun `controlPort layout can create an encrypted audio stream`() {
+        val request = ModernSetupRequests.modernAudioSetup(
+            streamConnectionId = 9L,
+            shk = ByteArray(32),
+            controlPort = 6000,
+            uri = "rtsp://1.2.3.4:7000/9",
+            layout = AudioSetupLayout.CONTROL_PORT,
+        )
+        val body = BinaryPlistReader.read(request.body!!).asDict()
+        val stream = body?.get("streams").asArray()?.first().asDict()
+        assertEquals(6000, stream?.get("controlPort").asInt())
+        assertEquals(null, stream?.get("streamConnections"))
+        assertEquals(32, stream?.get("shk").asData()?.size)
+    }
+
+    @Test
     fun `legacy session setup carries the FairPlay key material at the root`() {
         val eiv = ByteArray(16) { 1 }
         val ekey = ByteArray(72) { 2 }

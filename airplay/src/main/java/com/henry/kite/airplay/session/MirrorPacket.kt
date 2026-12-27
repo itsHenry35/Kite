@@ -144,6 +144,7 @@ class MirrorClock {
     private var ptpAnchorMonoNanos: Long = 0
     private var ptpTimelineId: Long = 0
     private var ptpActive = false
+    private val ptpReady = kotlinx.coroutines.CompletableDeferred<Unit>()
 
     /**
      * Anchors the receiver's PTP timeline: [anchorTimestamp] (compact NTP, the
@@ -156,6 +157,7 @@ class MirrorClock {
             ptpTimelineId = timelineId
             ptpAnchorMonoNanos = anchorMonoNanos
             ptpActive = true
+            ptpReady.complete(Unit)
         }
     }
 
@@ -167,17 +169,33 @@ class MirrorClock {
      * updateTimingPeerInfo): the accumulated receiver-time since the last
      * anchor carries over, so the clock never jumps.
      */
-    fun reanchorTimeline(timelineId: Long) {
+    internal fun reanchorTimeline(timelineId: Long, allowInitialAnchor: Boolean = false) {
         synchronized(ptpLock) {
-            if (!ptpActive || timelineId == ptpTimelineId) return
-            ptpTimelineId = timelineId
+            if (timelineId == 0L || timelineId == ptpTimelineId) return
+            if (ptpActive) {
+                ptpTimelineId = timelineId
+            } else if (allowInitialAnchor) {
+                // doubletake mediaClock.updateTimingPeerInfo: async updates
+                // carry an ID and use local monotonic time for the initial anchor.
+                val nowNanos = System.nanoTime()
+                configurePtpAnchor(compact(nowNanos), timelineId, nowNanos)
+            }
         }
     }
+
+    internal suspend fun awaitPtpAnchor(timeoutMs: Long): Boolean =
+        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { ptpReady.await() } != null
 
     fun now(): Long = fromMonotonicNanos(System.nanoTime())
 
     /** doubletake ntpBootTimestamp, on the same monotonic axis as video PTS. */
-    internal fun ntpNow(): Long = airPlayNtpTimestamp(System.nanoTime())
+    internal fun ntpNow(): Long = ntpAt(System.nanoTime())
+
+    internal fun ntpAt(monotonicNanos: Long): Long = airPlayNtpTimestamp(monotonicNanos)
+
+    internal fun ptpAt(monotonicNanos: Long): Pair<Long, Long> = synchronized(ptpLock) {
+        fromMonotonicNanos(monotonicNanos) to ptpTimelineId
+    }
 
     /**
      * MediaCodec presentation timestamps are on the same monotonic clock as

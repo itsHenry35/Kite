@@ -515,8 +515,9 @@ class MirrorService : Service() {
             // and the feedback/heartbeat loops inside MirrorSession.
             if (screenEncoder != null && stream != null) {
                 var sentConfig = false
+                var videoRate: VideoSendRate? = null
                 screenEncoder.frames()
-                    .buffer(FRAME_BUFFER, onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST)
+                    .buffer(FRAME_BUFFER)
                     .collect { frame ->
                         if (frame.isCodecConfig) {
                             // avcC has to arrive before any slice or the receiver drops everything.
@@ -528,11 +529,17 @@ class MirrorService : Service() {
                             // liveWidth/Height, not `format`: rotation may have swapped
                             // the geometry since the session started.
                             stream.sendCodecConfig(sets, liveWidth, liveHeight, frame.presentationTimeUs)
+                            if (bitRateOverride == null) {
+                                val nominalRate = VideoFormat.defaultBitRate(liveWidth, liveHeight, format.frameRate)
+                                videoRate = VideoSendRate(nominalRate, format.frameRate)
+                            }
                             sentConfig = true
                             return@collect
                         }
                         if (!sentConfig) return@collect // Wait for config; slices before it are useless.
+                        val writeStartedAt = System.nanoTime()
                         stream.sendVideoFrame(frame.data, frame.presentationTimeUs)
+                        videoRate?.afterWrite(System.nanoTime() - writeStartedAt)?.let(screenEncoder::setBitRate)
                     }
             } else {
                 // Park the coroutine for the session's lifetime; the audio pump
@@ -558,20 +565,10 @@ class MirrorService : Service() {
         // Modern (macOS) sessions stream ChaCha-sealed ALAC over their own
         // RTP sender; legacy receivers use the AES-CBC AudioStream.
         session.modernAudio?.let { modern ->
-            // Refresh the audio TimeAnnounce once per second (doubletake's
-            // sync ticker) so the receiver keeps the RTP↔timeline mapping.
-            val syncJob = scope.launch {
-                while (isActive) {
-                    delay(1_000)
-                    runCatching { modern.sendSyncPacket(false) }
+            encoder.frames(activity).collect { frame ->
+                if (!frame.isCodecConfig) {
+                    modern.sendDataFrame(frame.data, frame.capturedAtNanos ?: System.nanoTime(), frame.samplePosition)
                 }
-            }
-            try {
-                encoder.frames(activity).collect { frame ->
-                    if (!frame.isCodecConfig) modern.sendDataFrame(frame.data)
-                }
-            } finally {
-                syncJob.cancel()
             }
             return
         }

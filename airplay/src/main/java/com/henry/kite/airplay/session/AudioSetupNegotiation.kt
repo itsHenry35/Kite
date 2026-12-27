@@ -1,0 +1,84 @@
+package com.henry.kite.airplay.session
+
+import android.util.Log
+import com.henry.kite.airplay.discovery.FeatureFlags
+import com.henry.kite.airplay.plist.BinaryPlistReader
+import com.henry.kite.airplay.plist.PlistDictBuilder
+import com.henry.kite.airplay.plist.asArray
+import com.henry.kite.airplay.plist.asDict
+import com.henry.kite.airplay.plist.asInt
+import com.henry.kite.airplay.plist.plistDict
+import com.henry.kite.airplay.rtsp.RtspClient
+import com.henry.kite.airplay.rtsp.RtspException
+import com.henry.kite.airplay.rtsp.RtspRequest
+import com.henry.kite.airplay.rtsp.RtspResponse
+
+enum class AudioSetupLayout {
+    CONTROL_PORT,
+    STREAM_CONNECTIONS,
+}
+
+internal fun PlistDictBuilder.audioSetupPorts(layout: AudioSetupLayout, controlPort: Int) {
+    when (layout) {
+        AudioSetupLayout.CONTROL_PORT -> "controlPort" to controlPort
+
+        AudioSetupLayout.STREAM_CONNECTIONS -> {
+            "supportsDynamicStreamID" to true
+            "streamConnections" to plistDict {
+                "streamConnectionTypeRTP" to plistDict {
+                    "streamConnectionKeyUseStreamEncryptionKey" to true
+                }
+                "streamConnectionTypeRTCP" to plistDict {
+                    "streamConnectionKeyPort" to controlPort
+                }
+            }
+        }
+    }
+}
+
+/** doubletake compatibilityForReceiver and setupShapeRejected. Order is negotiated separately. */
+internal suspend fun negotiateAudioSetup(
+    features: FeatureFlags,
+    send: suspend (RtspRequest) -> RtspResponse,
+    request: (AudioSetupLayout) -> RtspRequest,
+): RtspResponse {
+    val preferred = if (features.supportsAudioStreamConnections) {
+        AudioSetupLayout.STREAM_CONNECTIONS
+    } else {
+        AudioSetupLayout.CONTROL_PORT
+    }
+    val first = send(request(preferred))
+    return if (first.statusCode in AUDIO_SHAPE_REJECTIONS) {
+        val alternate = when (preferred) {
+            AudioSetupLayout.CONTROL_PORT -> AudioSetupLayout.STREAM_CONNECTIONS
+            AudioSetupLayout.STREAM_CONNECTIONS -> AudioSetupLayout.CONTROL_PORT
+        }
+        send(request(alternate))
+    } else {
+        first
+    }
+}
+
+internal data class AudioSetupPorts(val dataPort: Int, val controlPort: Int)
+
+/** doubletake requestReceiverVolume: bound the request and accept a complete refusal. */
+internal suspend fun RtspClient.setInitialMirrorVolume(audioUri: String) {
+    repeat(2) {
+        val response = sendWithReadTimeout(ModernSetupRequests.modernVolume(audioUri), readTimeoutMs = 3_000)
+        if (!response.isSuccess) Log.w("MirrorAudio", "Receiver refused initial volume (${response.statusCode})")
+    }
+}
+
+internal fun RtspResponse.audioSetupPorts(): AudioSetupPorts {
+    val stream = BinaryPlistReader.read(body).asDict()?.get("streams").asArray()?.firstOrNull().asDict()
+    val connections = stream?.get("streamConnections").asDict()
+    fun port(type: String, legacyKey: String): Int =
+        connections?.get("streamConnectionType$type").asDict()?.get("streamConnectionKeyPort").asInt()
+            ?.takeIf { it in 1..65535 }
+            ?: stream?.get(legacyKey).asInt()?.takeIf { it in 1..65535 }
+            ?: throw RtspException("Audio SETUP reply carried no valid $type port")
+
+    return AudioSetupPorts(port("RTP", "dataPort"), port("RTCP", "controlPort"))
+}
+
+private val AUDIO_SHAPE_REJECTIONS = setOf(400, 406, 415, 455, 501)

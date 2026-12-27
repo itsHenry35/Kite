@@ -87,18 +87,19 @@ internal class LegacyHapSessionSetup(
                 Log.i(TAG, "Control SETUP accepted with NTP timing")
                 acceptedControl = controlResponse
                 timing.probeAdvertisedPort(receiver.address, controlResponse)
-                audioResponse = client.send(
+                audioResponse = negotiateAudioSetup(receiver.features, client::send) { layout ->
                     ModernSetupRequests.hapAudioSetup(
                         streamConnectionId = audioConnectionId,
                         shk = audioShk,
                         controlPort = audioControl.localPort,
                         uri = audioUri,
-                    ),
-                ).requireSuccess("SETUP (audio)")
+                        layout = layout,
+                    )
+                }.requireSuccess("SETUP (audio)")
             } else if (isSetupOrderRejected(controlResponse.statusCode)) {
                 logRejection("SETUP (control)", controlResponse)
                 Log.i(TAG, "Control-first SETUP rejected; trying legacy media-first SETUP")
-                audioResponse = client.send(
+                audioResponse = negotiateAudioSetup(receiver.features, client::send) { layout ->
                     SetupRequests.hapLegacyAudioSessionSetup(
                         deviceId = senderId,
                         sessionUuid = sessionUuid,
@@ -108,15 +109,16 @@ internal class LegacyHapSessionSetup(
                         controlPort = audioControl.localPort,
                         shk = audioShk,
                         uri = audioUri,
-                    ),
-                ).requireSuccess("SETUP (audio)")
+                        layout = layout,
+                    )
+                }.requireSuccess("SETUP (audio)")
             } else {
                 controlResponse.requireSuccess("SETUP (control)")
                 throw RtspException("Control SETUP failed without a fallback", controlResponse.statusCode)
             }
 
             timing.probeAdvertisedPort(receiver.address, audioResponse)
-            val audioPorts = audioPorts(audioResponse)
+            val audioPorts = audioResponse.audioSetupPorts()
             val eventPort = eventPort(acceptedControl) ?: eventPort(audioResponse) ?: 0
             if (eventPort > 0) {
                 eventChannel = EventChannel.connect(receiver.address, eventPort, sharedSecret, clock)
@@ -149,7 +151,6 @@ internal class LegacyHapSessionSetup(
                     port = dataPort,
                     cipher = null,
                     chacha = ChaChaFrameCipher(sharedSecret, videoConnectionId),
-                    timelineId = clock.ptpTimelineId(),
                     modern = true,
                     clock = clock,
                 )
@@ -163,10 +164,7 @@ internal class LegacyHapSessionSetup(
 
             // Real senders set the receiver volume after RECORD; a refusal here
             // must not tear down an accepted media session.
-            repeat(2) {
-                runCatching { client.send(ModernSetupRequests.modernVolume(audioUri)) }
-                    .onFailure { error -> Log.w(TAG, "SET_PARAMETER (volume) failed", error) }
-            }
+            client.setInitialMirrorVolume(audioUri)
 
             val sender = ModernAudioStream(
                 remoteAddress = receiver.address,
@@ -176,7 +174,6 @@ internal class LegacyHapSessionSetup(
                 controlSocket = audioControl,
                 streamKey = audioShk,
                 clock = clock,
-                timelineId = 0L,
                 timingProtocol = "NTP",
             )
             sender.start()
@@ -195,10 +192,6 @@ internal class LegacyHapSessionSetup(
             throw error
         }
     }
-
-    private fun isSetupOrderRejected(statusCode: Int): Boolean =
-        statusCode == 400 || statusCode == 405 || statusCode == 406 ||
-            statusCode == 415 || statusCode == 455 || statusCode == 501
 
     private fun eventPort(response: RtspResponse?): Int? = response?.let {
         runCatching {
@@ -225,25 +218,6 @@ internal class LegacyHapSessionSetup(
         val stream = plist.asDict()?.get("streams").asArray()?.firstOrNull().asDict() ?: return null
         return stream["dataPort"].asInt()
     }
-
-    /** Ports from either the modern streamConnections or the legacy controlPort reply. */
-    private fun audioPorts(response: RtspResponse): AudioPorts {
-        val plist = runCatching { BinaryPlistReader.read(response.body) }.getOrNull()
-        val stream = plist?.asDict()?.get("streams").asArray()?.firstOrNull().asDict()
-        val connections = stream?.get("streamConnections").asDict()
-        val rtp = connections?.get("streamConnectionTypeRTP").asDict()
-        val rtcp = connections?.get("streamConnectionTypeRTCP").asDict()
-        return AudioPorts(
-            dataPort = rtp?.get("streamConnectionKeyPort")?.asInt()
-                ?: stream?.get("dataPort").asInt()
-                ?: throw RtspException("Audio SETUP reply carried no RTP dataPort"),
-            controlPort = rtcp?.get("streamConnectionKeyPort")?.asInt()
-                ?: stream?.get("controlPort").asInt()
-                ?: throw RtspException("Audio SETUP reply carried no RTCP controlPort"),
-        )
-    }
-
-    private class AudioPorts(val dataPort: Int, val controlPort: Int)
 
     private fun senderDeviceId(id: String): String {
         val hex = id.lowercase().replace("-", "").removePrefix("0x")

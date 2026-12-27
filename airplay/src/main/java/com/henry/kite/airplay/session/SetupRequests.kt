@@ -163,8 +163,9 @@ object SetupRequests {
         controlPort: Int,
         shk: ByteArray,
         uri: String,
+        layout: AudioSetupLayout = AudioSetupLayout.CONTROL_PORT,
     ): RtspRequest {
-        val stream = hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk)
+        val stream = hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk, layout)
         val body = plistDict {
             "deviceID" to deviceId
             "macAddress" to deviceId
@@ -195,6 +196,7 @@ object SetupRequests {
         streamConnectionId: Long,
         controlPort: Int,
         shk: ByteArray,
+        layout: AudioSetupLayout,
     ): PlistValue.Dict = plistDict {
         "type" to STREAM_TYPE_AUDIO
         "streamConnectionID" to streamConnectionId
@@ -208,7 +210,7 @@ object SetupRequests {
         "latencyMax" to 3_748
         "redundantAudio" to 2
         "shk" to shk
-        "controlPort" to controlPort
+        audioSetupPorts(layout, controlPort)
     }
 
     /** RECORD starts the flow. Sent once both SETUPs have succeeded. */
@@ -417,7 +419,13 @@ object ModernSetupRequests {
      * against a real Mac carried ALAC), and macOS advertises ALAC in its
      * screenStream mask. The 32-byte ChaCha stream key rides in `shk`.
      */
-    fun modernAudioSetup(streamConnectionId: Long, shk: ByteArray, controlPort: Int, uri: String): RtspRequest {
+    fun modernAudioSetup(
+        streamConnectionId: Long,
+        shk: ByteArray,
+        controlPort: Int,
+        uri: String,
+        layout: AudioSetupLayout = AudioSetupLayout.STREAM_CONNECTIONS,
+    ): RtspRequest {
         val stream = plistDict {
             "type" to STREAM_TYPE_AUDIO
             "streamConnectionID" to streamConnectionId
@@ -432,15 +440,7 @@ object ModernSetupRequests {
             "latencyMax" to 3748
             "redundantAudio" to 2
             "shk" to shk
-            "supportsDynamicStreamID" to true
-            "streamConnections" to plistDict {
-                "streamConnectionTypeRTP" to plistDict {
-                    "streamConnectionKeyUseStreamEncryptionKey" to true
-                }
-                "streamConnectionTypeRTCP" to plistDict {
-                    "streamConnectionKeyPort" to controlPort
-                }
-            }
+            audioSetupPorts(layout, controlPort)
         }
         val body = plistDict {
             "streams" to PlistValue.Array(listOf(stream))
@@ -457,8 +457,14 @@ object ModernSetupRequests {
      * Audio SETUP for the legacy `controlPort` descriptor shape on an already
      * created HAP session (the control-first probe for Samsung/LG TVs).
      */
-    fun hapAudioSetup(streamConnectionId: Long, shk: ByteArray, controlPort: Int, uri: String): RtspRequest {
-        val stream = SetupRequests.hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk)
+    fun hapAudioSetup(
+        streamConnectionId: Long,
+        shk: ByteArray,
+        controlPort: Int,
+        uri: String,
+        layout: AudioSetupLayout = AudioSetupLayout.CONTROL_PORT,
+    ): RtspRequest {
+        val stream = SetupRequests.hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk, layout)
         val body = plistDict {
             "streams" to PlistValue.Array(listOf(stream))
         }

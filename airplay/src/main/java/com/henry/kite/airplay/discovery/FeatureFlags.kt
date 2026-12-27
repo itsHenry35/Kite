@@ -68,6 +68,9 @@ value class FeatureFlags(val raw: Long) {
     /** Bit 41. PTP timing instead of the older NTP-style clock. */
     val supportsPtp: Boolean get() = has(41)
 
+    /** Bit 59. Audio SETUP describes RTP/RTCP using streamConnections. */
+    val supportsAudioStreamConnections: Boolean get() = has(59)
+
     /** Bit 42. Receiver accepts more than H.264 for mirroring, i.e. HEVC. */
     val supportsScreenMultiCodec: Boolean get() = has(42)
     val supportsSystemPairing: Boolean get() = has(43)

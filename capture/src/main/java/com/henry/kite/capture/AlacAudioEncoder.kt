@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.media.AudioAttributes
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.projection.MediaProjection
 import android.util.Log
+import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -66,30 +68,7 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
         audioRecord.startRecording()
 
         val reader = thread(name = "kite-alac-reader") {
-            val frameBytes = FRAME_SAMPLES * CHANNELS * 2
-            val pcm = ByteArray(frameBytes)
-            val frame = ByteArray(AlacEncoder.MAX_FRAME_BYTES)
-            var samplesSubmitted = 0L
-            try {
-                while (isCapturing) {
-                    val read = audioRecord.read(pcm, 0, frameBytes)
-                    check(read >= 0 || !isCapturing) { "AudioRecord read returned $read" }
-                    if (read >= frameBytes) {
-                        activity?.onPcm(pcm, read)
-
-                        val encoded = encoder.encode(frame, pcm)
-                        val data = frame.copyOf(encoded)
-                        val timestampUs = samplesSubmitted * 1_000_000L / SAMPLE_RATE
-                        samplesSubmitted += FRAME_SAMPLES
-                        if (trySend(EncodedAudioFrame(data, timestampUs, false)).isClosed) break
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "ALAC capture ended with an error", e)
-                channel.close(e)
-            } finally {
-                channel.close()
-            }
+            readFrames(audioRecord, activity)
         }
 
         awaitClose {
@@ -99,6 +78,55 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
             record = null
             runCatching { reader.join(500) }
         }
+    }
+
+    private fun ProducerScope<EncodedAudioFrame>.readFrames(audioRecord: AudioRecord, activity: PlaybackActivity?) {
+        val pcm = ByteArray(FRAME_SAMPLES * CHANNELS * 2)
+        val frame = ByteArray(AlacEncoder.MAX_FRAME_BYTES)
+        val timestamp = AudioTimestamp()
+        var samplesSubmitted = 0L
+        var bytesInFrame = 0
+        try {
+            while (isCapturing) {
+                val read = audioRecord.read(pcm, bytesInFrame, pcm.size - bytesInFrame)
+                check(read >= 0 || !isCapturing) { "AudioRecord read returned $read" }
+                bytesInFrame += read.coerceAtLeast(0)
+                if (bytesInFrame == pcm.size) {
+                    val capturedAt = captureTime(audioRecord, timestamp, samplesSubmitted)
+                    activity?.onPcm(pcm, pcm.size)
+                    val encoded = encoder.encode(frame, pcm)
+                    val timestampUs = samplesSubmitted * 1_000_000L / SAMPLE_RATE
+                    val packet = EncodedAudioFrame(
+                        frame.copyOf(encoded),
+                        timestampUs,
+                        false,
+                        capturedAt,
+                        samplesSubmitted,
+                    )
+                    if (trySend(packet).isClosed) break
+                    samplesSubmitted += FRAME_SAMPLES
+                    bytesInFrame = 0
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "ALAC capture ended with an error", e)
+            channel.close(e)
+        } finally {
+            channel.close()
+        }
+    }
+
+    private fun captureTime(audioRecord: AudioRecord, timestamp: AudioTimestamp, firstSample: Long): Long {
+        val readFinishedAt = System.nanoTime()
+        val status = audioRecord.getTimestamp(timestamp, AudioTimestamp.TIMEBASE_MONOTONIC)
+        return audioCaptureTime(
+            firstSample = firstSample,
+            samplesRead = FRAME_SAMPLES,
+            sampleRate = SAMPLE_RATE,
+            readFinishedAt = readFinishedAt,
+            deviceFrame = timestamp.framePosition.takeIf { status == AudioRecord.SUCCESS },
+            deviceTime = timestamp.nanoTime,
+        )
     }
 
     override fun close() {
