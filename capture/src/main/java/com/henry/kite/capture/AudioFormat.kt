@@ -40,6 +40,10 @@ class EncodedAudioFrame(
     val presentationTimeUs: Long,
     /** True for the AudioSpecificConfig the encoder emits before any audio. */
     val isCodecConfig: Boolean,
+    /** Capture time of the first PCM sample, in the System.nanoTime domain. */
+    val capturedAtNanos: Long? = null,
+    /** Source position of the first sample, including frames dropped before transmission. */
+    val samplePosition: Long? = null,
 )
 
 /**

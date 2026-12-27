@@ -101,10 +101,10 @@ class EventChannel private constructor(
         scope.cancel()
     }
 
-    private fun serve() {
+    private fun serve(allowInitialPtpAnchor: Boolean) {
         scope.launch {
             try {
-                serveLoop()
+                serveLoop(allowInitialPtpAnchor)
             } catch (e: Exception) {
                 Log.w(TAG, "Event channel ended: ${e.message}")
             } finally {
@@ -113,7 +113,7 @@ class EventChannel private constructor(
         }
     }
 
-    private fun serveLoop() {
+    private fun serveLoop(allowInitialPtpAnchor: Boolean) {
         val pending = StringBuilder()
         while (true) {
             val plain = readFrame() ?: return
@@ -124,7 +124,7 @@ class EventChannel private constructor(
 
             Log.d(TAG, "<- ${request.method} ${request.path} (CSeq ${request.cseq})")
             if (request.clockId != null) {
-                clock.reanchorTimeline(request.clockId)
+                clock.reanchorTimeline(request.clockId, allowInitialPtpAnchor)
             }
             writeFrame(
                 "RTSP/1.0 200 OK\r\nCSeq: ${request.cseq}\r\nContent-Length: 0\r\n\r\n"
@@ -198,6 +198,7 @@ class EventChannel private constructor(
             eventPort: Int,
             sharedSecret: ByteArray,
             clock: MirrorClock,
+            allowInitialPtpAnchor: Boolean = false,
         ): EventChannel? {
             if (eventPort <= 0) return null
             val socket = Socket()
@@ -218,7 +219,7 @@ class EventChannel private constructor(
                 clock,
                 CoroutineScope(SupervisorJob() + Dispatchers.IO),
             )
-            channel.serve()
+            channel.serve(allowInitialPtpAnchor)
             Log.i(TAG, "Connected to receiver event port $eventPort (encrypted)")
             return channel
         }

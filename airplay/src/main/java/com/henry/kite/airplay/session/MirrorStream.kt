@@ -32,7 +32,6 @@ class MirrorStream(
     private val port: Int,
     private val cipher: StreamCipher?,
     private val chacha: ChaChaFrameCipher?,
-    private val timelineId: Long,
     private val modern: Boolean,
     private val clock: MirrorClock,
 ) : Closeable {
@@ -42,7 +41,7 @@ class MirrorStream(
         port: Int,
         cipher: StreamCipher,
         clock: MirrorClock,
-    ) : this(address, port, cipher, null, 0L, false, clock)
+    ) : this(address, port, cipher, null, false, clock)
 
     private var socket: Socket? = null
     private var output: BufferedOutputStream? = null
@@ -123,8 +122,8 @@ class MirrorStream(
             // 75 ms playout lead (doubletake latencies.video): stamps frames
             // slightly into the receiver's future so late-arriving packets
             // still render on time.
-            val timestampNtp = clock.fromPresentationTimeUs(presentationTimeUs) +
-                (PLAYOUT_LEAD_MS * FRACTION_SCALE) / 1_000
+            val (captureTime, timelineId) = clock.ptpAt(presentationTimeUs * 1_000)
+            val timestampNtp = captureTime + (PLAYOUT_LEAD_MS * FRACTION_SCALE) / 1_000
             val header = MirrorPacket.modernVideoHeader(
                 payloadSize = avcc.size + (chacha?.overhead ?: 0),
                 timestampNtp = timestampNtp,
