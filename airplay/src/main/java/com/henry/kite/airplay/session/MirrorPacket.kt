@@ -176,6 +176,9 @@ class MirrorClock {
 
     fun now(): Long = fromMonotonicNanos(System.nanoTime())
 
+    /** doubletake ntpBootTimestamp, on the same monotonic axis as video PTS. */
+    internal fun ntpNow(): Long = airPlayNtpTimestamp(System.nanoTime())
+
     /**
      * MediaCodec presentation timestamps are on the same monotonic clock as
      * [System.nanoTime], just in microseconds.

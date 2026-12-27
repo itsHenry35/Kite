@@ -194,6 +194,7 @@ class AirPlay2Session(
         val response = client.send(plistSetup(body)).requireSuccess("SETUP (base)")
         sessionHeader = response["Session"]
         val root = BinaryPlistReader.read(response.body).asDict()
+        root?.get("timingPort").asInt()?.let { timingServer.probe(receiver.address, it) }
         val port = root?.get("eventPort").asInt() ?: 0
         Log.d(TAG, "SETUP base reply: eventPort=$port, keys=${root?.entries?.keys}")
         return port
