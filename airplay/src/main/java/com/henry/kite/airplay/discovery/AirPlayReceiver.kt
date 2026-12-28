@@ -28,6 +28,8 @@ data class AirPlayReceiver(
     val hasAudioOnlyService: Boolean = false,
     /** Every TXT key, kept so unparsed fields stay inspectable while debugging. */
     val txtRecords: Map<String, String> = emptyMap(),
+    /** Resolved classic audio endpoint for a device that publishes both services. */
+    val raopPort: Int? = null,
 ) {
     /** Stable key for persisting credentials; falls back to host:port if no deviceid. */
     val stableId: String get() = deviceId ?: "${address.hostAddress}:$port"
@@ -54,6 +56,7 @@ data class AirPlayReceiver(
         isAudioOnly = isAudioOnly && other.isAudioOnly,
         hasAudioOnlyService = hasAudioOnlyService || other.isAudioOnly || other.hasAudioOnlyService,
         txtRecords = if (txtRecords.size >= other.txtRecords.size) txtRecords else other.txtRecords,
+        raopPort = raopPort ?: other.raopPort,
     )
 
     /**

@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.EOFException
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -203,7 +204,12 @@ class EventChannel private constructor(
             if (eventPort <= 0) return null
             val socket = Socket()
             socket.tcpNoDelay = true
-            socket.connect(InetSocketAddress(hostAddress, eventPort), 3_000)
+            try {
+                socket.connect(InetSocketAddress(hostAddress, eventPort), 3_000)
+            } catch (e: IOException) {
+                runCatching { socket.close() }
+                throw e
+            }
 
             // Key directions are intentionally reversed (see class doc).
             val keys = SessionKeys(

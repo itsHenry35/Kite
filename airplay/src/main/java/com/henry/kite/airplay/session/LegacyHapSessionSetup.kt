@@ -33,6 +33,7 @@ internal class LegacyHapSessionSetup(
     private val sessionUuid: String,
     private val clientName: String,
     private val clock: MirrorClock,
+    private val allowAudioFeedback: Boolean = true,
 ) {
 
     class SetupResult(
@@ -81,25 +82,34 @@ internal class LegacyHapSessionSetup(
                     uri = audioUri,
                 ),
             )
-            val audioResponse: RtspResponse
+            val audioSetup: MirrorAudioSetup
             var acceptedControl: RtspResponse? = null
             if (controlResponse.isSuccess) {
                 Log.i(TAG, "Control SETUP accepted with NTP timing")
                 acceptedControl = controlResponse
                 timing.probeAdvertisedPort(receiver.address, controlResponse)
-                audioResponse = negotiateAudioSetup(receiver.features, client::send) { layout ->
+                audioSetup = negotiateMirrorAudioSetup(
+                    receiver,
+                    allowAudioFeedback,
+                    client::send,
+                ) { layout, feedbackSeed ->
                     ModernSetupRequests.hapAudioSetup(
                         streamConnectionId = audioConnectionId,
                         shk = audioShk,
                         controlPort = audioControl.localPort,
                         uri = audioUri,
                         layout = layout,
+                        feedbackSeed = feedbackSeed,
                     )
-                }.requireSuccess("SETUP (audio)")
+                }
             } else if (isSetupOrderRejected(controlResponse.statusCode)) {
                 logRejection("SETUP (control)", controlResponse)
                 Log.i(TAG, "Control-first SETUP rejected; trying legacy media-first SETUP")
-                audioResponse = negotiateAudioSetup(receiver.features, client::send) { layout ->
+                audioSetup = negotiateMirrorAudioSetup(
+                    receiver,
+                    allowAudioFeedback,
+                    client::send,
+                ) { layout, feedbackSeed ->
                     SetupRequests.hapLegacyAudioSessionSetup(
                         deviceId = senderId,
                         sessionUuid = sessionUuid,
@@ -110,13 +120,15 @@ internal class LegacyHapSessionSetup(
                         shk = audioShk,
                         uri = audioUri,
                         layout = layout,
+                        feedbackSeed = feedbackSeed,
                     )
-                }.requireSuccess("SETUP (audio)")
+                }
             } else {
                 controlResponse.requireSuccess("SETUP (control)")
                 throw RtspException("Control SETUP failed without a fallback", controlResponse.statusCode)
             }
 
+            val audioResponse = audioSetup.response.requireSuccess("SETUP (audio)")
             timing.probeAdvertisedPort(receiver.address, audioResponse)
             val audioPorts = audioResponse.audioSetupPorts()
             val eventPort = eventPort(acceptedControl) ?: eventPort(audioResponse) ?: 0
@@ -177,6 +189,7 @@ internal class LegacyHapSessionSetup(
                 timingProtocol = "NTP",
             )
             sender.start()
+            sender.startFeedback(audioSetup, sharedSecret)
             client.sendIdentityHeaders = true
             Log.i(
                 TAG,

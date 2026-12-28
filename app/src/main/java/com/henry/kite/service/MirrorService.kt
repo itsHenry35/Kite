@@ -26,14 +26,12 @@ import com.henry.kite.KiteApplication
 import com.henry.kite.MainActivity
 import com.henry.kite.R
 import com.henry.kite.airplay.discovery.AirPlayReceiver
-import com.henry.kite.airplay.discovery.PairingPath
 import com.henry.kite.airplay.discovery.WifiNetworkResolver
 import com.henry.kite.airplay.pairing.PairingException
 import com.henry.kite.airplay.pairing.TlvError
 import com.henry.kite.airplay.session.AirPlay2Session
 import com.henry.kite.airplay.session.MirrorSession
 import com.henry.kite.airplay.session.NaluRepacker
-import com.henry.kite.airplay.session.PasswordRequiredException
 import com.henry.kite.airplay.session.RaopAudioCodec
 import com.henry.kite.airplay.session.RaopAudioStream
 import com.henry.kite.airplay.session.RaopSession
@@ -50,6 +48,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.isActive
@@ -178,24 +177,8 @@ class MirrorService : Service() {
         }
 
         sessionJob = scope.launch {
-            if (target.isAudioOnly) {
-                // A device that ONLY advertises audio never takes a mirror session.
-                runAudioSession(target, mediaProjection)
-            } else if (audioOnly && target.pairingPath == PairingPath.HAP) {
-                // macOS rejects every standalone audio-session form we tried
-                // (400 on the audio SETUP); its accepted audio stream only
-                // exists inside a mirroring session. Sound-only therefore runs
-                // the full modern session and simply never starts the encoder.
-                runSession(
-                    receiver = target,
-                    mediaProjection = mediaProjection,
-                    maxLongEdge = intent.qualityLongEdge(),
-                    frameRate = intent.qualityFrameRate(),
-                    bitRateOverride = intent.bitRateOverride(),
-                    skipVideo = true,
-                )
-            } else if (audioOnly) {
-                runAudioSession(target, mediaProjection)
+            if (target.isAudioOnly || audioOnly) {
+                runAudioSession(target, mediaProjection, intent)
             } else {
                 runSession(
                     receiver = target,
@@ -209,37 +192,65 @@ class MirrorService : Service() {
         }
     }
 
-    /**
-     * Audio-only casting. AirPlay 2 receivers (HomePod et al., advertised by
-     * the buffered-audio/PTP feature bits) take the plist session flow; the
-     * rest get classic RAOP, whose pump feeds ALAC or L16 PCM depending on
-     * the codec the RAOP session announced.
-     */
-    private suspend fun runAudioSession(receiver: AirPlayReceiver, mediaProjection: MediaProjection) {
+    private suspend fun runAudioSession(receiver: AirPlayReceiver, mediaProjection: MediaProjection, intent: Intent) {
         if (!hasAudioPermission()) {
             Log.w(TAG, "Audio-only cast without RECORD_AUDIO; failing early")
             MirrorController.publish(SessionState.Failed(receiver, getString(R.string.error_audio_permission_needed)))
             stopSelf()
             return
         }
-        if (receiver.features.supportsBufferedAudio || receiver.features.supportsPtp) {
-            runAirPlay2AudioSession(receiver, mediaProjection)
-        } else {
-            runRaopAudioSession(receiver, mediaProjection)
+        try {
+            val directFailure = tryDirectAudio(receiver, mediaProjection) ?: return
+            if (!receiver.supportsMirroring) throw directFailure
+            Log.i(TAG, "Direct audio unavailable; trying mirror audio", directFailure)
+            runSession(
+                receiver = receiver,
+                mediaProjection = mediaProjection,
+                maxLongEdge = intent.qualityLongEdge(),
+                frameRate = intent.qualityFrameRate(),
+                bitRateOverride = intent.bitRateOverride(),
+                skipVideo = true,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not start audio for ${receiver.name}", e)
+            MirrorController.publish(SessionState.Failed(receiver, pairingFailureReason(e), e))
+            cleanupSession()
+            stopSelf()
         }
     }
+
+    private suspend fun tryDirectAudio(receiver: AirPlayReceiver, projection: MediaProjection): Exception? =
+        tryDirectAudioRoutes(receiver.directAudioRoutes()) { route ->
+            try {
+                when (route) {
+                    DirectAudioRoute.AIRPLAY2 -> runAirPlay2AudioSession(receiver, projection)
+
+                    DirectAudioRoute.RAOP -> {
+                        val target = receiver.raopPort?.let { receiver.copy(port = it) } ?: receiver
+                        runRaopAudioSession(target, projection)
+                    }
+                }
+            } catch (e: Exception) {
+                runCatching { airPlay2Session?.close() }
+                runCatching { raopSession?.close() }
+                airPlay2Session = null
+                raopSession = null
+                throw e
+            }
+        }
 
     /** AirPlay 2 session: plist SETUPs, ChaCha20-Poly1305 audio, no FairPlay. */
     private suspend fun runAirPlay2AudioSession(receiver: AirPlayReceiver, mediaProjection: MediaProjection) {
         val app = application as KiteApplication
         val airPlay2 = AirPlay2Session(receiver, app.credentialStore, deviceName())
         airPlay2Session = airPlay2
+        MirrorController.publish(SessionState.Connecting(receiver))
+        val stream = airPlay2.connect { MirrorController.requestPassword(receiver) }
 
         var audioJob: Job? = null
         try {
-            MirrorController.publish(SessionState.Connecting(receiver))
-            val stream = airPlay2.connect { MirrorController.requestPin(receiver) }
-
             MirrorController.publish(SessionState.StreamingAudio(receiver))
 
             // The SETUP declares ALAC (ct=2), so the pump must feed ALAC frames.
@@ -247,18 +258,26 @@ class MirrorService : Service() {
             audioEncoder = alac
             audioJob = launchAudioPump { activity ->
                 alac.frames(activity).collect { frame ->
-                    if (!frame.isCodecConfig) stream.send(frame.data)
+                    if (!frame.isCodecConfig) {
+                        stream.sendDataFrame(
+                            frame.data,
+                            frame.capturedAtNanos ?: System.nanoTime(),
+                            frame.samplePosition,
+                        )
+                    }
                 }
             }
 
             var lastBytes = 0L
-            while (scope.isActive) {
+            while (currentCoroutineContext().isActive) {
                 delay(STATS_INTERVAL_MS)
-                val bytes = stream.bytesSent
+                val bytes = stream.statistics.bytes
                 val kilobitsPerSecond = (bytes - lastBytes) * 8L / 1_000L
                 lastBytes = bytes
                 MirrorController.publish(SessionState.StreamingAudio(receiver, kilobitsPerSecond))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "AirPlay 2 audio session ended with an error", e)
             if (MirrorController.state.value !is SessionState.Failed) {
@@ -278,22 +297,12 @@ class MirrorService : Service() {
         val app = application as KiteApplication
         val raop = RaopSession(receiver, app.credentialStore)
         raopSession = raop
+        MirrorController.publish(SessionState.Connecting(receiver))
+        val stream = raop.connect { MirrorController.requestPassword(receiver) }
 
         var pcmSource: AudioPcmSource? = null
         var audioJob: Job? = null
         try {
-            // connect() asks the UI for a password via the provider whenever the
-            // receiver 401s; PasswordRequiredException means the user dismissed.
-            MirrorController.publish(SessionState.Connecting(receiver))
-            val stream = try {
-                raop.connect { MirrorController.requestPassword(receiver) }
-            } catch (e: PasswordRequiredException) {
-                MirrorController.publish(
-                    SessionState.Failed(receiver, pairingFailureReason(e), e),
-                )
-                return
-            }
-
             MirrorController.publish(SessionState.StreamingAudio(receiver))
 
             // Read the codec back from the session after connect(): connect()
@@ -310,13 +319,15 @@ class MirrorService : Service() {
             }
 
             var lastBytes = 0L
-            while (scope.isActive) {
+            while (currentCoroutineContext().isActive) {
                 delay(STATS_INTERVAL_MS)
                 val bytes = stream.bytesSent
                 val kilobitsPerSecond = (bytes - lastBytes) * 8L / 1_000L
                 lastBytes = bytes
                 MirrorController.publish(SessionState.StreamingAudio(receiver, kilobitsPerSecond))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Audio session ended with an error", e)
             if (MirrorController.state.value !is SessionState.Failed) {
@@ -424,6 +435,7 @@ class MirrorService : Service() {
             // The user-visible device name ("Henry's Phone"), not the model —
             // receivers show this in their AirPlay prompts.
             clientName = deviceName(),
+            allowAudioFeedback = !videoOnly && hasAudioPermission(),
         )
         session = mirrorSession
         // The receiver stopped mirroring (closed its data channel): end the

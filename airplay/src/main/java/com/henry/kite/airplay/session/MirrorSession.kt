@@ -56,6 +56,7 @@ class MirrorSession(
     private val receiver: AirPlayReceiver,
     private val credentialStore: CredentialStore,
     private val clientName: String,
+    private val allowAudioFeedback: Boolean = true,
 ) : Closeable {
 
     /** Asked for the PIN on screen. Returning null aborts pairing. */
@@ -226,7 +227,14 @@ class MirrorSession(
                     ).requireSuccess("RECORD")
                 }
             } else if (keys != null && credentials != null && activeFeatures.supportsCoreUtilsPairing) {
-                val setup = LegacyHapSessionSetup(client, sessionReceiver(), sessionUuid, clientName, clock)
+                val setup = LegacyHapSessionSetup(
+                    client,
+                    sessionReceiver(),
+                    sessionUuid,
+                    clientName,
+                    clock,
+                    allowAudioFeedback,
+                )
                 val result = setup.setup(
                     credentials,
                     keys.sharedSecret,
@@ -247,6 +255,7 @@ class MirrorSession(
                     width,
                     height,
                     frameRate,
+                    videoEnabled,
                 )
             }
 
@@ -339,7 +348,15 @@ class MirrorSession(
         videoEnabled: Boolean,
         timingProtocol: String,
     ): ModernSessionSetup.SetupResult {
-        val setup = ModernSessionSetup(client, sessionReceiver(), sessionUuid, clientName, clock, timingProtocol)
+        val setup = ModernSessionSetup(
+            client,
+            sessionReceiver(),
+            sessionUuid,
+            clientName,
+            clock,
+            timingProtocol,
+            allowAudioFeedback,
+        )
         modernSetup = setup
         val mixedKey = fairPlay?.let(::streamMasterKey) ?: ByteArray(16).also(SecureRandom()::nextBytes)
         return setup.setup(
@@ -713,7 +730,8 @@ class MirrorSession(
         width: Int,
         height: Int,
         frameRate: Int,
-    ): MirrorStream {
+        videoEnabled: Boolean,
+    ): MirrorStream? {
         val streamConnectionId = Random.nextLong(1, Long.MAX_VALUE)
         val sessionResponse = sendAuthorized(
             client,
@@ -728,6 +746,27 @@ class MirrorSession(
         ).requireSuccess("SETUP (session)")
         timing.probeAdvertisedPort(receiver.address, sessionResponse)
 
+        val videoStream = if (videoEnabled) {
+            setupLegacyVideo(client, deviceId, timing, streamConnectionId, width, height, frameRate, fairPlay)
+        } else {
+            null
+        }
+        setUpAudio(client, deviceId, streamConnectionId, fairPlay, timing)
+        if (!videoEnabled && audioStream == null) throw RtspException("Receiver accepted no mirror audio stream")
+        sendAuthorized(client, SetupRequests.record(deviceId, sessionUuid)).requireSuccess("RECORD")
+        return videoStream
+    }
+
+    private suspend fun setupLegacyVideo(
+        client: RtspClient,
+        deviceId: String,
+        timing: TimingServer,
+        streamConnectionId: Long,
+        width: Int,
+        height: Int,
+        frameRate: Int,
+        fairPlay: FairPlayKeys,
+    ): MirrorStream {
         val streamResponse = sendAuthorized(
             client,
             SetupRequests.videoStreamSetup(
@@ -744,10 +783,6 @@ class MirrorSession(
         val dataPort = parseDataPort(streamResponse)
             ?: throw RtspException("SETUP reply carried no dataPort; cannot open the video channel")
         Log.i(TAG, "Resolved dataPort = $dataPort (streamConnectionId=$streamConnectionId)")
-
-        setUpAudio(client, deviceId, streamConnectionId, fairPlay, timing)
-
-        sendAuthorized(client, SetupRequests.record(deviceId, sessionUuid)).requireSuccess("RECORD")
 
         val streamKey = streamMasterKey(fairPlay)
         return MirrorStream(

@@ -11,6 +11,7 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -73,6 +74,9 @@ class RtspClient(
     val localAddress: InetAddress?
         get() = socket?.localAddress
 
+    internal val localPort: Int
+        get() = socket?.localPort ?: 0
+
     val isConnected: Boolean
         get() = socket?.isConnected == true && socket?.isClosed == false
 
@@ -82,10 +86,15 @@ class RtspClient(
             val s = Socket()
             s.tcpNoDelay = true // Control messages are small and latency-sensitive.
             s.soTimeout = READ_TIMEOUT_MS
-            s.connect(InetSocketAddress(address, port), timeoutMs)
-            socket = s
-            rawInput = BufferedInputStream(s.getInputStream())
-            rawOutput = BufferedOutputStream(s.getOutputStream())
+            try {
+                s.connect(InetSocketAddress(address, port), timeoutMs)
+                rawInput = BufferedInputStream(s.getInputStream())
+                rawOutput = BufferedOutputStream(s.getOutputStream())
+                socket = s
+            } catch (e: IOException) {
+                runCatching { s.close() }
+                throw e
+            }
             Log.i(TAG, "Connected to ${address.hostAddress}:$port from ${s.localAddress?.hostAddress}")
         }
     }
@@ -331,7 +340,7 @@ class DigestRejectedException(message: String) : RtspException(message, 401)
  * unrelated: one response can span several frames, and one frame can hold the
  * tail of one message plus the head of the next.
  */
-private class FrameReassemblingStream(private val stream: EncryptedStream) : InputStream() {
+internal class FrameReassemblingStream(private val stream: EncryptedStream) : InputStream() {
     private var buffer = ByteArray(0)
     private var position = 0
 

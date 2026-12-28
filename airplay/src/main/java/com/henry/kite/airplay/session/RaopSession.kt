@@ -95,7 +95,7 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
         sendAuthorized("ANNOUNCE", sessionUri) {
             header("Content-Type", "application/sdp")
             body(buildSdp(localAddress, aesKey, aesIv))
-        }
+        }.requireMediaSuccess("ANNOUNCE")
 
         if (timingServer.port == 0) timingServer.start()
         val control = controlSocket ?: DatagramSocket().also { controlSocket = it }
@@ -103,8 +103,8 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
             "control_port=${control.localPort};timing_port=${timingServer.port}"
         val setup = sendAuthorized("SETUP", sessionUri) {
             header("Transport", transport)
-        }
-        val serverPort = setupTransportPort(setup, "server_port")
+        }.requireMediaSuccess("SETUP")
+        val serverPort = setupTransportPort(setup, "server_port")?.takeIf { it in 1..65535 }
             ?: throw RtspException("SETUP reply had no server_port: ${setup["Transport"]}")
         val receiverControlPort = setupTransportPort(setup, "control_port") ?: 0
         setupTransportPort(setup, "timing_port")?.let { timingServer.probe(receiver.address, it) }
@@ -113,7 +113,7 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
         sendAuthorized("RECORD", sessionUri) {
             header("Range", "npt=0-")
             if (sessionHeader != null) header("Session", sessionHeader)
-        }
+        }.requireMediaSuccess("RECORD")
 
         val stream = RaopAudioStream(
             address = receiver.address,
@@ -122,8 +122,8 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
             controlSocket = control,
             cipher = AudioCipher(aesKey, aesIv),
         )
-        stream.prime()
         audioStream = stream
+        stream.prime()
 
         // pyatv caps the setup with a FLUSH carrying the stream's first sequence
         // and timestamp; AirPort Express anchors its jitter buffer on it.
@@ -135,6 +135,12 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
 
         startFeedbackLoop()
         return stream
+    }
+
+    /** Digest failures are raised by sendAuthorized. Other media refusals allow another transport. */
+    private fun RtspResponse.requireMediaSuccess(method: String): RtspResponse {
+        if (!isSuccess) throw RtspException("RAOP $method refused: $statusCode $reason")
+        return this
     }
 
     /**
@@ -279,13 +285,13 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
         scope.cancel()
         runCatching {
             if (client.isConnected && sessionUri.isNotEmpty()) {
-                kotlinx.coroutines.runBlocking {
-                    client.send(RtspRequest("TEARDOWN", sessionUri))
-                }
+                client.writeOnly(RtspRequest("TEARDOWN", sessionUri))
             }
         }
         audioStream?.close()
         audioStream = null
+        controlSocket?.close()
+        controlSocket = null
         timingServer.close()
         client.close()
         Log.i(TAG, "RAOP session closed")

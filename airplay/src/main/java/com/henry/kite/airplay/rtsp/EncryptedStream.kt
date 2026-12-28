@@ -16,7 +16,12 @@ import java.io.OutputStream
  * Nonces are per-direction counters starting at zero, so read and write must be
  * tracked separately and neither may be reordered.
  */
-class EncryptedStream(private val input: InputStream, private val output: OutputStream, keys: SessionKeys) {
+class EncryptedStream(
+    private val input: InputStream,
+    private val output: OutputStream,
+    keys: SessionKeys,
+    private val maxFrame: Int = HAP_MAX_FRAME,
+) {
     private val writeKey = keys.writeKey
     private val readKey = keys.readKey
 
@@ -26,7 +31,7 @@ class EncryptedStream(private val input: InputStream, private val output: Output
     fun write(plaintext: ByteArray) {
         var offset = 0
         while (offset < plaintext.size) {
-            val chunkLen = minOf(MAX_FRAME, plaintext.size - offset)
+            val chunkLen = minOf(maxFrame, plaintext.size - offset)
             val header = byteArrayOf(
                 (chunkLen and 0xFF).toByte(),
                 ((chunkLen shr 8) and 0xFF).toByte(),
@@ -49,8 +54,8 @@ class EncryptedStream(private val input: InputStream, private val output: Output
     fun readFrame(): ByteArray {
         val header = input.readExactly(2)
         val length = (header[0].toInt() and 0xFF) or ((header[1].toInt() and 0xFF) shl 8)
-        if (length > MAX_FRAME) {
-            throw RtspException("Encrypted frame claims $length bytes, over the $MAX_FRAME cap")
+        if (length > maxFrame) {
+            throw RtspException("Encrypted frame claims $length bytes, over the $maxFrame cap")
         }
         val payload = input.readExactly(length + ChaChaPolyCipher.TAG_LEN)
         val opened = runCatching {
@@ -69,7 +74,7 @@ class EncryptedStream(private val input: InputStream, private val output: Output
 
     private companion object {
         /** HAP caps a frame at 1024 bytes of plaintext. */
-        const val MAX_FRAME = 1024
+        const val HAP_MAX_FRAME = 1024
     }
 }
 

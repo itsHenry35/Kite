@@ -23,6 +23,9 @@ data class SerializableReceiver(
     val audioOnly: Boolean = false,
     /** The receiver's mDNS TXT records, including `cn` (advertised codecs). */
     val txtRecords: Map<String, String> = emptyMap(),
+    val hasAudioOnlyService: Boolean = false,
+    val sourceVersion: String? = null,
+    val raopPort: Int = 0,
 ) : Serializable {
 
     fun toReceiver(): AirPlayReceiver = AirPlayReceiver(
@@ -31,11 +34,13 @@ data class SerializableReceiver(
         port = port,
         deviceId = deviceId,
         model = model,
-        sourceVersion = null,
+        sourceVersion = sourceVersion,
         publicIdentifier = null,
         publicKeyHex = null,
         features = FeatureFlags(featuresRaw),
         isAudioOnly = audioOnly,
+        hasAudioOnlyService = hasAudioOnlyService,
+        raopPort = raopPort.takeIf { it in 1..65535 },
         txtRecords = txtRecords,
     )
 
@@ -48,6 +53,10 @@ data class SerializableReceiver(
             deviceId == other.deviceId &&
             model == other.model &&
             featuresRaw == other.featuresRaw &&
+            audioOnly == other.audioOnly &&
+            hasAudioOnlyService == other.hasAudioOnlyService &&
+            sourceVersion == other.sourceVersion &&
+            raopPort == other.raopPort &&
             txtRecords == other.txtRecords
     }
 
@@ -58,6 +67,10 @@ data class SerializableReceiver(
         result = 31 * result + (deviceId?.hashCode() ?: 0)
         result = 31 * result + (model?.hashCode() ?: 0)
         result = 31 * result + featuresRaw.hashCode()
+        result = 31 * result + audioOnly.hashCode()
+        result = 31 * result + hasAudioOnlyService.hashCode()
+        result = 31 * result + (sourceVersion?.hashCode() ?: 0)
+        result = 31 * result + raopPort
         result = 31 * result + txtRecords.hashCode()
         return result
     }
@@ -73,6 +86,9 @@ data class SerializableReceiver(
             model = receiver.model,
             featuresRaw = receiver.features.raw,
             audioOnly = receiver.isAudioOnly,
+            hasAudioOnlyService = receiver.hasAudioOnlyService,
+            sourceVersion = receiver.sourceVersion,
+            raopPort = receiver.raopPort ?: 0,
             txtRecords = receiver.txtRecords,
         )
     }
