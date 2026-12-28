@@ -21,7 +21,7 @@ import java.io.Closeable
 import java.nio.ByteBuffer
 
 /**
- * Captures the screen into a hardware H.264 encoder and emits access units.
+ * Captures the screen into an H.264 or HEVC surface encoder and emits access units.
  *
  * MediaProjection renders straight into the encoder's input Surface, so frames
  * never touch the CPU or Java heap on the way in. The async MediaCodec callback
@@ -29,7 +29,7 @@ import java.nio.ByteBuffer
  *
  * Rotation is handled by rebuilding the encoder at the swapped dimensions and
  * resizing the virtual display: a MediaCodec cannot be reconfigured in place,
- * and the fresh SPS/PPS it emits re-primes the receiver's decoder on its own.
+ * and the new parameter sets re-prime the receiver's decoder.
  *
  * The projection must already be authorised, and on API 34+ a foreground service
  * of type `mediaProjection` has to be running before the capture starts.
@@ -193,6 +193,7 @@ class ScreenEncoder(
             )
             setInteger(MediaFormat.KEY_BIT_RATE, target.bitRate)
             setInteger(MediaFormat.KEY_FRAME_RATE, target.frameRate)
+            setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, target.frameRate.toFloat())
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, target.keyFrameIntervalSeconds)
             // VBR: a static screen costs almost nothing and motion bursts up to
             // the full budget. CBR's flat per-frame allocation is exactly what

@@ -9,9 +9,8 @@ import android.util.Log
 /**
  * What the device's AAC encoders can actually do.
  *
- * AirPlay mirroring wants AAC-ELD, which receivers advertise as compression type
- * 0x80. Support for the ELD profile is not universal — plenty of Qualcomm parts
- * ship AAC-LC only — so the encoder has to be probed rather than assumed.
+ * AirPlay negotiates AAC-ELD as compression type 8. Android devices advertise
+ * their available AAC profiles in the MediaCodec list.
  */
 object AudioCodecSupport {
 

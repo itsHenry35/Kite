@@ -11,15 +11,10 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
 /**
- * Sender for the modern screen-audio RTP stream (doubletake audio.go): ALAC
- * frames over UDP as independent PT 0x60 packets, each transmitted three times
- * (`[N-2, N-1, N]` — receivers count on the repeats to fill the frame rate).
- * The codec is ALAC because that is what doubletake's default build sends to
- * macOS — its AAC-ELD path is an opt-in that has never produced a
- * verified-sound session against a real receiver. The RFC 2198 compound form
- * (PT 0x61) only applies to receivers advertising feature bit 61, which macOS
- * does not. Repeats replay the exact original datagram, so a repeated frame
- * also repeats its nonce.
+ * RTP sender for negotiated ALAC or AAC-ELD (doubletake audio.go). Mirror
+ * streams use RFC 2198 when feature 61 is present, otherwise they replay
+ * their recent PT 0x60 datagrams byte for byte. Direct audio sends each
+ * primary packet once. The retransmission cache holds PT 0x60 datagrams.
  *
  * Every packet appends its 8-byte nonce (little-endian packet counter) after
  * the tag; the AAD is the RTP timestamp + SSRC (header[4:12]), and the seal
