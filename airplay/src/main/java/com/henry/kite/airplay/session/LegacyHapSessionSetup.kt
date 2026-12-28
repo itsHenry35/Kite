@@ -4,6 +4,7 @@ import android.util.Log
 import com.henry.kite.airplay.discovery.AirPlayReceiver
 import com.henry.kite.airplay.pairing.PairingCredentials
 import com.henry.kite.airplay.plist.BinaryPlistReader
+import com.henry.kite.airplay.plist.PlistValue
 import com.henry.kite.airplay.plist.asArray
 import com.henry.kite.airplay.plist.asBool
 import com.henry.kite.airplay.plist.asDict
@@ -34,6 +35,7 @@ internal class LegacyHapSessionSetup(
     private val clientName: String,
     private val clock: MirrorClock,
     private val allowAudioFeedback: Boolean = true,
+    private val receiverInfo: PlistValue.Dict? = null,
 ) {
 
     class SetupResult(
@@ -42,6 +44,7 @@ internal class LegacyHapSessionSetup(
         val audioUri: String,
         val audio: ModernAudioStream,
         val eventChannel: EventChannel?,
+        val volume: ReceiverVolumeControl?,
     )
 
     // Sequential SETUP handshake; splitting it would scatter the socket and
@@ -176,7 +179,7 @@ internal class LegacyHapSessionSetup(
 
             // Real senders set the receiver volume after RECORD; a refusal here
             // must not tear down an accepted media session.
-            client.setInitialMirrorVolume(audioUri)
+            val volume = setupVolume(audioUri)
 
             val sender = ModernAudioStream(
                 remoteAddress = receiver.address,
@@ -196,7 +199,7 @@ internal class LegacyHapSessionSetup(
                 "FairPlay-free HAP session ready: audio=" +
                     "${audioPorts.dataPort}/${audioPorts.controlPort}",
             )
-            return SetupResult(stream, skipRecord, audioUri, sender, eventChannel)
+            return SetupResult(stream, skipRecord, audioUri, sender, eventChannel, volume)
         } catch (error: Exception) {
             runCatching { eventChannel?.close() }
             runCatching { audioControl.close() }
@@ -204,6 +207,11 @@ internal class LegacyHapSessionSetup(
             client.sendIdentityHeaders = true
             throw error
         }
+    }
+
+    private suspend fun setupVolume(audioUri: String): ReceiverVolumeControl? {
+        if (!allowAudioFeedback) return null
+        return ReceiverVolumeControl(client, audioUri).also { it.initialize(receiver, receiverInfo) }
     }
 
     private fun eventPort(response: RtspResponse?): Int? = response?.let {

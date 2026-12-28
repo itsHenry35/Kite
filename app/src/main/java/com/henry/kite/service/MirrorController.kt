@@ -18,6 +18,17 @@ object MirrorController {
 
     private val _state = MutableStateFlow<SessionState>(SessionState.Idle)
     val state: StateFlow<SessionState> = _state.asStateFlow()
+    private val _receiverVolume = MutableStateFlow<Float?>(null)
+    val receiverVolume: StateFlow<Float?> = _receiverVolume.asStateFlow()
+    internal var onReceiverVolume: ((Float) -> Unit)? = null
+
+    internal fun publishReceiverVolume(db: Float?) {
+        _receiverVolume.value = db
+    }
+
+    fun setReceiverVolume(db: Float) {
+        onReceiverVolume?.invoke(db)
+    }
 
     /** Set by the ViewModel; the service calls it when a receiver wants its PIN. */
     var onPinRequired: ((AirPlayReceiver) -> Unit)? = null

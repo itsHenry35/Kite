@@ -31,7 +31,7 @@ import javax.crypto.spec.SecretKeySpec
  *   iv  = SHA-512("Pair-Verify-AES-IV"  || x25519_secret)[:16]
  *
  * The server signature covers `server_X25519 || client_X25519` and is checked
- * against the receiver's long-term key from /info; ours covers the reverse.
+ * against the receiver's saved long-term key on reconnect; ours covers the reverse.
  */
 class RawPairing(
     private val client: RtspClient,
@@ -61,8 +61,9 @@ class RawPairing(
 
     /** Re-verification on a later connection with the stored long-term identity. */
     suspend fun verifyOnly(stored: PairingCredentials): Result {
+        val pinnedKey = requireStoredRawIdentity(stored, serverPublicKey)
         identity = Ed25519Identity.fromSeed(stored.clientSeed)
-        return verify(serverPublicKey, stored)
+        return verify(pinnedKey, stored)
     }
 
     private suspend fun verify(serverEd25519Key: ByteArray, existing: PairingCredentials? = null): Result {
@@ -139,4 +140,16 @@ class RawPairing(
         digest.update(secret)
         return digest.digest().copyOf(16)
     }
+}
+
+/** doubletake verifyReceiverSignature: a fresh advertisement cannot replace a saved identity. */
+internal fun requireStoredRawIdentity(stored: PairingCredentials, advertisedKey: ByteArray?): ByteArray {
+    val key = stored.receiverPublicKey
+    if (key.size != 32) {
+        throw PairingException("Saved raw pairing has no valid identity", repairRequired = true)
+    }
+    if (advertisedKey != null && !MessageDigest.isEqual(advertisedKey, key)) {
+        throw PairingException("Saved AirPlay receiver key changed")
+    }
+    return key
 }

@@ -493,19 +493,21 @@ object ModernSetupRequests {
         uri: String,
         layout: AudioSetupLayout = AudioSetupLayout.STREAM_CONNECTIONS,
         feedbackSeed: Long? = null,
+        codec: MirrorAudioCodec = MirrorAudioCodec.ALAC,
+        latencySamples: Int = 3748,
     ): RtspRequest {
         val stream = plistDict {
             "type" to STREAM_TYPE_AUDIO
             "streamConnectionID" to streamConnectionId
-            "ct" to 2
-            "spf" to 352
+            "ct" to codec.compressionType
+            "spf" to codec.samplesPerFrame
             "sr" to 44100
-            "audioFormat" to (1L shl 18)
+            "audioFormat" to codec.formatMask
             "audioMode" to "default"
             "usingScreen" to true
             "isMedia" to false
             "latencyMin" to 0
-            "latencyMax" to 3748
+            "latencyMax" to latencySamples
             "redundantAudio" to 2
             "shk" to shk
             audioSetupPorts(layout, controlPort, feedbackSeed)
@@ -551,10 +553,10 @@ object ModernSetupRequests {
      * pcaps — and 0 dB is the sender's fixed choice. Positive dB values are
      * invalid here and current receivers may read them as zero gain.
      */
-    fun modernVolume(controlUri: String): RtspRequest = RtspRequest(
+    fun modernVolume(controlUri: String, db: Double = 0.0): RtspRequest = RtspRequest(
         method = "SET_PARAMETER",
         uri = controlUri,
         headers = mapOf("Content-Type" to "text/parameters"),
-        body = "volume: 0.000000\r\n".toByteArray(Charsets.US_ASCII),
+        body = "volume: %.6f\r\n".format(java.util.Locale.US, db).toByteArray(Charsets.US_ASCII),
     )
 }

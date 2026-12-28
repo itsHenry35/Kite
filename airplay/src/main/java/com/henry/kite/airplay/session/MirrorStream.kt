@@ -34,6 +34,7 @@ class MirrorStream(
     private val chacha: ChaChaFrameCipher?,
     private val modern: Boolean,
     private val clock: MirrorClock,
+    private val playoutLeadMs: Int = 75,
 ) : Closeable {
 
     constructor(
@@ -44,6 +45,7 @@ class MirrorStream(
     ) : this(address, port, cipher, null, false, clock)
 
     private var socket: Socket? = null
+    internal var trace: (String) -> Unit = { Log.i(TAG, it) }
     private var output: BufferedOutputStream? = null
 
     private val bytesSent = AtomicLong(0)
@@ -67,7 +69,7 @@ class MirrorStream(
         // `Socket().apply { }` block, `port` would resolve to Socket.getPort()
         // (0 for an unconnected socket) and shadow this class's field.
         val endpoint = InetSocketAddress(address, port)
-        Log.i(TAG, "Connecting data channel to $endpoint")
+        trace("Connecting data channel to $endpoint")
 
         val s = Socket()
         s.tcpNoDelay = true
@@ -78,7 +80,7 @@ class MirrorStream(
 
         socket = s
         output = BufferedOutputStream(s.getOutputStream(), SEND_BUFFER_BYTES)
-        Log.i(TAG, "Data connection open to ${address.hostAddress}:$port")
+        trace("Data connection open to ${address.hostAddress}:$port")
     }
 
     /**
@@ -89,15 +91,23 @@ class MirrorStream(
      * and describes only the encoded raster.
      */
     fun sendCodecConfig(parameterSets: ParameterSets, width: Int, height: Int, presentationTimeUs: Long) {
-        val payload = parameterSets.toAvcDecoderConfig() // not encrypted
+        sendConfig(parameterSets.toAvcDecoderConfig(), width, height, presentationTimeUs, hevc = false)
+    }
+
+    fun sendHevcConfig(config: ByteArray, width: Int, height: Int, presentationTimeUs: Long) {
+        sendConfig(hevcSampleDescription(config, width, height), width, height, presentationTimeUs, hevc = true)
+    }
+
+    private fun sendConfig(payload: ByteArray, width: Int, height: Int, presentationTimeUs: Long, hevc: Boolean) {
         val timestampNtp = clock.fromPresentationTimeUs(presentationTimeUs)
         if (!modern) configTimestampNtp = timestampNtp
-        val header = if (modern) {
+        val header = if (modern || hevc) {
             MirrorPacket.modernCodecConfigHeader(
                 payloadSize = payload.size,
                 timestampNtp = timestampNtp,
                 sourceWidth = width,
                 sourceHeight = height,
+                hevc = hevc,
             )
         } else {
             MirrorPacket.codecConfigHeader(
@@ -108,22 +118,22 @@ class MirrorStream(
             )
         }
         writePacket(header, payload)
-        Log.i(TAG, "Sent avcC config (${payload.size} bytes) for ${width}x$height, ts=$timestampNtp")
+        trace("Sent codec config (${payload.size} bytes) for ${width}x$height, ts=$timestampNtp")
     }
 
     /** Sends one access unit. [annexB] is MediaCodec output, converted here to AVCC. */
-    fun sendVideoFrame(annexB: ByteArray, presentationTimeUs: Long) {
+    fun sendVideoFrame(annexB: ByteArray, presentationTimeUs: Long, codecKeyFrame: Boolean? = null) {
         val avcc = NaluRepacker.toAvcc(annexB)
         if (avcc.isEmpty()) return
 
-        val keyframe = containsIdr(avcc)
+        val keyframe = codecKeyFrame ?: containsIdr(avcc)
 
         if (modern) {
             // 75 ms playout lead (doubletake latencies.video): stamps frames
             // slightly into the receiver's future so late-arriving packets
             // still render on time.
             val (captureTime, timelineId) = clock.ptpAt(presentationTimeUs * 1_000)
-            val timestampNtp = captureTime + (PLAYOUT_LEAD_MS * FRACTION_SCALE) / 1_000
+            val timestampNtp = captureTime + (playoutLeadMs * FRACTION_SCALE) / 1_000
             val header = MirrorPacket.modernVideoHeader(
                 payloadSize = avcc.size + (chacha?.overhead ?: 0),
                 timestampNtp = timestampNtp,
@@ -194,7 +204,7 @@ class MirrorStream(
         runCatching { socket?.close() }
         socket = null
         output = null
-        Log.i(TAG, "Data connection closed after ${framesSent.get()} frames, ${bytesSent.get() / 1024} KiB")
+        trace("Data connection closed after ${framesSent.get()} frames, ${bytesSent.get() / 1024} KiB")
     }
 
     private companion object {
@@ -204,6 +214,5 @@ class MirrorStream(
 
         /** 75 ms playout lead in 32.32-fraction units per millisecond basis. */
         const val FRACTION_SCALE = 1L shl 32
-        const val PLAYOUT_LEAD_MS = 75L
     }
 }

@@ -95,4 +95,7 @@
     <string name="settings_section_audio">Звук</string>
     <string name="settings_mute_phone_audio">Отключать звук телефона при трансляции</string>
     <string name="settings_mute_phone_audio_summary">Отключает звук мультимедиа на телефоне при передаче аудио на приёмник.</string>
+    <string name="receiver_volume">Громкость приёмника</string>
+    <string name="settings_ignore_receiver_resolution_limit">Игнорировать ограничение разрешения приёмника</string>
+    <string name="settings_ignore_receiver_resolution_limit_summary">Используется выбранное разрешение. Некоторые приёмники могут не отображать изображение.</string>
 </resources>

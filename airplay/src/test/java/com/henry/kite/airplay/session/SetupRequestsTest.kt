@@ -32,6 +32,23 @@ class SetupRequestsTest {
     }
 
     @Test
+    fun `mirror ELD setup uses the matching frame size and wireless lead`() {
+        val request = ModernSetupRequests.modernAudioSetup(
+            14L,
+            ByteArray(32),
+            6001,
+            "rtsp://test",
+            codec = MirrorAudioCodec.AAC_ELD,
+            latencySamples = MirrorPlayout.WIFI.audioSamples,
+        )
+        val stream = BinaryPlistReader.read(request.body!!).asDict()?.get("streams").asArray()?.single().asDict()
+        assertEquals(8, stream?.get("ct").asInt())
+        assertEquals(480, stream?.get("spf").asInt())
+        assertEquals(1L shl 24, stream?.get("audioFormat").asLong())
+        assertEquals(7_497, stream?.get("latencyMax").asInt())
+    }
+
+    @Test
     fun `direct audio advertises a realtime ALAC media stream with both UDP ports`() {
         val key = ByteArray(32) { it.toByte() }
         val request = DirectAudioSetupRequests.stream("rtsp://127.0.0.1/1", 1L, key, 6001, 6002)

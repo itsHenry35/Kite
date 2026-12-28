@@ -32,8 +32,11 @@ import android.media.AudioFormat as AndroidAudioFormat
  * uses. The profile is software-only on many devices, which is fine at this
  * bit rate.
  */
-class AudioEncoder(private val projection: MediaProjection, private val format: AudioFormat = AudioFormat()) :
-    AudioFrameSource {
+class AudioEncoder(
+    private val projection: MediaProjection,
+    private val format: AudioFormat = AudioFormat(),
+    private val encoderName: String? = null,
+) : AudioFrameSource {
 
     private var codec: MediaCodec? = null
     private var record: AudioRecord? = null
@@ -46,27 +49,17 @@ class AudioEncoder(private val projection: MediaProjection, private val format: 
      * Starts capture and emits every encoded frame. Cancelling the collector
      * tears the pipeline down.
      */
+    override fun frames(): Flow<EncodedAudioFrame> = frames(null)
+
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
-    override fun frames(): Flow<EncodedAudioFrame> = callbackFlow {
+    fun frames(activity: PlaybackActivity?): Flow<EncodedAudioFrame> = callbackFlow {
         val thread = HandlerThread("kite-audio-encoder").apply { start() }
         callbackThread = thread
         val handler = Handler(thread.looper)
 
-        val mediaFormat = MediaFormat.createAudioFormat(
-            MIME_AAC,
-            format.sampleRate,
-            format.channelCount,
-        ).apply {
-            setInteger(
-                MediaFormat.KEY_AAC_PROFILE,
-                MediaCodecInfo.CodecProfileLevel.AACObjectELD,
-            )
-            setInteger(MediaFormat.KEY_BIT_RATE, format.bitRate)
-            // Enough for one ELD frame of stereo 16-bit PCM, with room to spare.
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_INPUT_SIZE)
-        }
+        val mediaFormat = eldEncoderFormat(format)
 
-        val encoder = MediaCodec.createEncoderByType(MIME_AAC)
+        val encoder = encoderName?.let(MediaCodec::createByCodecName) ?: MediaCodec.createEncoderByType(MIME_AAC)
         codec = encoder
 
         encoder.setCallback(
@@ -115,7 +108,7 @@ class AudioEncoder(private val projection: MediaProjection, private val format: 
             audioRecord.startRecording()
 
             isCapturing = true
-            readerThread = thread(name = "kite-audio-reader") { pumpAudio(encoder, audioRecord) }
+            readerThread = thread(name = "kite-audio-reader") { pumpAudio(encoder, audioRecord, activity) }
 
             Log.i(
                 TAG,
@@ -143,7 +136,7 @@ class AudioEncoder(private val projection: MediaProjection, private val format: 
      * `AudioRecord.read` blocks, so this cannot live on the codec callback
      * handler without stalling the encoder's output.
      */
-    private fun pumpAudio(encoder: MediaCodec, audioRecord: AudioRecord) {
+    private fun pumpAudio(encoder: MediaCodec, audioRecord: AudioRecord, activity: PlaybackActivity?) {
         val frameBytes = format.channelCount * BYTES_PER_SAMPLE * AudioFormat.SAMPLES_PER_FRAME
         val pcm = ByteArray(frameBytes)
 
@@ -153,6 +146,9 @@ class AudioEncoder(private val projection: MediaProjection, private val format: 
                 break
             }
             if (read <= 0) continue
+            activity?.onPcm(pcm, read)
+            val durationUs = read * 1_000_000L / (format.channelCount * BYTES_PER_SAMPLE * format.sampleRate)
+            val firstSampleUs = System.nanoTime() / 1_000 - durationUs
 
             // Continuous PCM level probe: distinguishes "capture works but the
             // receiver rejects the stream" from "capture returns silence"
@@ -169,7 +165,7 @@ class AudioEncoder(private val projection: MediaProjection, private val format: 
                 val input = encoder.getInputBuffer(index) ?: return@runCatching false
                 input.clear()
                 input.put(pcm, 0, read)
-                encoder.queueInputBuffer(index, 0, read, presentationTimeUs(), 0)
+                encoder.queueInputBuffer(index, 0, read, firstSampleUs, 0)
                 true
             }.getOrElse { error ->
                 Log.w(TAG, "Queueing audio input failed", error)
@@ -181,12 +177,10 @@ class AudioEncoder(private val projection: MediaProjection, private val format: 
         // Signal end of stream so the encoder drains cleanly.
         runCatching {
             pendingInputs.poll()?.let { index ->
-                encoder.queueInputBuffer(index, 0, 0, presentationTimeUs(), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                encoder.queueInputBuffer(index, 0, 0, System.nanoTime() / 1_000, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             }
         }
     }
-
-    private var samplesSubmitted = 0L
 
     /** Peak PCM amplitude since the last report; exposes silent capture. */
     private var pcmPeak = 0
@@ -204,18 +198,6 @@ class AudioEncoder(private val projection: MediaProjection, private val format: 
             i += BYTES_PER_SAMPLE
         }
         return peak
-    }
-
-    /**
-     * Timestamps derived from the sample count rather than the wall clock.
-     *
-     * Playback capture delivers a continuous stream, so counting samples keeps
-     * the audio timeline monotonic and drift-free relative to its own rate.
-     */
-    private fun presentationTimeUs(): Long {
-        val us = samplesSubmitted * 1_000_000L / format.sampleRate
-        samplesSubmitted += AudioFormat.SAMPLES_PER_FRAME
-        return us
     }
 
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
@@ -260,6 +242,7 @@ class AudioEncoder(private val projection: MediaProjection, private val format: 
             data = bytes,
             presentationTimeUs = info.presentationTimeUs,
             isCodecConfig = isConfig,
+            capturedAtNanos = info.presentationTimeUs * 1_000,
         )
     }
 
@@ -284,9 +267,15 @@ class AudioEncoder(private val projection: MediaProjection, private val format: 
         const val TAG = "AudioEncoder"
         const val MIME_AAC = MediaFormat.MIMETYPE_AUDIO_AAC
         const val BYTES_PER_SAMPLE = 2
-        const val MAX_INPUT_SIZE = 8 * 1024
         const val MIN_BUFFER_FLOOR_BYTES = 4 * 1024
         const val BUFFER_SLACK = 4
         const val READER_JOIN_TIMEOUT_MS = 500L
     }
 }
+
+internal fun eldEncoderFormat(format: AudioFormat): MediaFormat =
+    MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, format.sampleRate, format.channelCount).apply {
+        setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectELD)
+        setInteger(MediaFormat.KEY_BIT_RATE, format.bitRate)
+        setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8 * 1024)
+    }

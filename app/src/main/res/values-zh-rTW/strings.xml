@@ -95,4 +95,7 @@
     <string name="settings_section_audio">音訊</string>
     <string name="settings_mute_phone_audio">投放時將手機靜音</string>
     <string name="settings_mute_phone_audio_summary">將音訊傳送到接收器時，關閉手機的媒體聲音。</string>
+    <string name="receiver_volume">接收器音量</string>
+    <string name="settings_ignore_receiver_resolution_limit">忽略接收器解析度上限</string>
+    <string name="settings_ignore_receiver_resolution_limit_summary">以選取的解析度投放。部分接收器可能無法顯示畫面。</string>
 </resources>

@@ -95,4 +95,7 @@
     <string name="settings_section_audio">Audio</string>
     <string name="settings_mute_phone_audio">Handy beim Streamen stummschalten</string>
     <string name="settings_mute_phone_audio_summary">Medienton am Handy stummschalten, während Audio an einen Empfänger gesendet wird.</string>
+    <string name="receiver_volume">Lautstärke des Empfängers</string>
+    <string name="settings_ignore_receiver_resolution_limit">Auflösungslimit des Empfängers ignorieren</string>
+    <string name="settings_ignore_receiver_resolution_limit_summary">Verwendet die gewählte Auflösung. Manche Empfänger können das Bild möglicherweise nicht anzeigen.</string>
 </resources>

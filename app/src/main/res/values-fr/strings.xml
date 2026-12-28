@@ -95,4 +95,7 @@
     <string name="settings_section_audio">Audio</string>
     <string name="settings_mute_phone_audio">Couper le son du téléphone pendant la diffusion</string>
     <string name="settings_mute_phone_audio_summary">Coupe le son des médias sur le téléphone pendant leur diffusion vers un récepteur.</string>
+    <string name="receiver_volume">Volume du récepteur</string>
+    <string name="settings_ignore_receiver_resolution_limit">Ignorer la limite de résolution du récepteur</string>
+    <string name="settings_ignore_receiver_resolution_limit_summary">Utilise la résolution choisie. Certains récepteurs peuvent ne pas afficher l’image.</string>
 </resources>

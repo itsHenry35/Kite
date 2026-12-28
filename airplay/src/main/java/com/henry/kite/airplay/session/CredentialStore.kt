@@ -1,6 +1,7 @@
 package com.henry.kite.airplay.session
 
 import com.henry.kite.airplay.pairing.PairingCredentials
+import com.henry.kite.airplay.pairing.PairingException
 
 /**
  * Persistence for pair-setup results, keyed by [com.henry.kite.airplay.discovery.AirPlayReceiver.stableId].
@@ -37,6 +38,14 @@ interface CredentialStore {
     suspend fun savePassword(receiverId: String, password: String) = Unit
 
     suspend fun forgetPassword(receiverId: String) = Unit
+}
+
+/** doubletake LookupReceiver compares discovery's selected identity with the live receiver. */
+internal fun requireMatchingReceiverId(expected: String?, reported: String?) {
+    if (expected.isNullOrBlank() || reported.isNullOrBlank()) return
+    val selected = expected.replace(":", "")
+    val connected = reported.replace(":", "")
+    if (!selected.equals(connected, ignoreCase = true)) throw PairingException("AirPlay receiver identity changed")
 }
 
 /** Non-persistent store, for tests and for the first run before storage is wired up. */

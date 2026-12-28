@@ -95,4 +95,7 @@
     <string name="settings_section_audio">오디오</string>
     <string name="settings_mute_phone_audio">전송 중 휴대전화 음소거</string>
     <string name="settings_mute_phone_audio_summary">수신기로 오디오를 전송하는 동안 휴대전화의 미디어 소리를 끕니다.</string>
+    <string name="receiver_volume">수신기 음량</string>
+    <string name="settings_ignore_receiver_resolution_limit">수신기의 해상도 제한 무시</string>
+    <string name="settings_ignore_receiver_resolution_limit_summary">선택한 해상도를 사용합니다. 일부 수신기에서 영상이 표시되지 않을 수 있습니다.</string>
 </resources>

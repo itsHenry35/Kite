@@ -27,10 +27,15 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -39,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.henry.kite.R
 import com.henry.kite.airplay.session.SessionState
+import com.henry.kite.service.MirrorController
 
 /**
  * Session status strip above the receiver list.
@@ -59,24 +65,38 @@ fun StatusPanel(state: SessionState, modifier: Modifier = Modifier) {
         },
         modifier = modifier.fillMaxWidth(),
     ) {
-        AnimatedContent(
-            targetState = state,
-            transitionSpec = {
-                fadeIn(spring(stiffness = Spring.StiffnessMedium)) togetherWith
-                    fadeOut(tween(90))
-            },
-            label = "statusPanel",
-        ) { current ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-            ) {
-                StatusLeading(current)
-                Spacer(Modifier.size(16.dp))
-                StatusText(current, Modifier.weight(1f))
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+            AnimatedContent(
+                targetState = state,
+                transitionSpec = {
+                    fadeIn(spring(stiffness = Spring.StiffnessMedium)) togetherWith
+                        fadeOut(tween(90))
+                },
+                label = "statusPanel",
+            ) { current ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    StatusLeading(current)
+                    Spacer(Modifier.size(16.dp))
+                    StatusText(current, Modifier.weight(1f))
+                }
             }
+            if (state is SessionState.Mirroring || state is SessionState.StreamingAudio) ReceiverVolumeSlider()
         }
     }
+}
+
+@Composable
+private fun ReceiverVolumeSlider() {
+    val volume by MirrorController.receiverVolume.collectAsState()
+    val db = volume ?: return
+    var selection by remember(db) { mutableFloatStateOf(db) }
+    Text(stringResource(R.string.receiver_volume), style = MaterialTheme.typography.labelMedium)
+    Slider(
+        value = selection,
+        valueRange = -30f..0f,
+        onValueChange = { selection = it },
+        onValueChangeFinished = { MirrorController.setReceiverVolume(selection) },
+    )
 }
 
 @Composable

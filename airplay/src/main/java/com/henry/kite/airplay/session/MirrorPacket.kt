@@ -81,18 +81,23 @@ object MirrorPacket {
      * unencrypted avcC, payload option 0x16 selects the H.264 generic format
      * description, and the width/height floats describe the encoded raster.
      */
-    fun modernCodecConfigHeader(payloadSize: Int, timestampNtp: Long, sourceWidth: Int, sourceHeight: Int): ByteArray =
-        header(payloadSize, TYPE_CODEC_CONFIG) { buffer ->
-            buffer.put(6, 0x16)
-            buffer.put(7, 0x01)
-            buffer.putLong(8, timestampNtp)
-            buffer.putFloat(16, sourceWidth.toFloat())
-            buffer.putFloat(20, sourceHeight.toFloat())
-            buffer.putFloat(40, sourceWidth.toFloat())
-            buffer.putFloat(44, sourceHeight.toFloat())
-            buffer.putFloat(56, sourceWidth.toFloat())
-            buffer.putFloat(60, sourceHeight.toFloat())
-        }
+    fun modernCodecConfigHeader(
+        payloadSize: Int,
+        timestampNtp: Long,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        hevc: Boolean = false,
+    ): ByteArray = header(payloadSize, TYPE_CODEC_CONFIG) { buffer ->
+        buffer.put(6, if (hevc) 0x1e else 0x16)
+        buffer.put(7, 0x01)
+        buffer.putLong(8, timestampNtp)
+        buffer.putFloat(16, sourceWidth.toFloat())
+        buffer.putFloat(20, sourceHeight.toFloat())
+        buffer.putFloat(40, sourceWidth.toFloat())
+        buffer.putFloat(44, sourceHeight.toFloat())
+        buffer.putFloat(56, sourceWidth.toFloat())
+        buffer.putFloat(60, sourceHeight.toFloat())
+    }
 
     /** Modern heartbeat: doubletake's data-channel keepalive shape. */
     fun modernHeartbeatHeader(): ByteArray = header(0, TYPE_HEARTBEAT) { buffer ->

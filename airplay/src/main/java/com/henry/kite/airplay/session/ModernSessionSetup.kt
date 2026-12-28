@@ -4,6 +4,7 @@ import android.util.Log
 import com.henry.kite.airplay.discovery.AirPlayReceiver
 import com.henry.kite.airplay.pairing.PairingCredentials
 import com.henry.kite.airplay.plist.BinaryPlistReader
+import com.henry.kite.airplay.plist.PlistValue
 import com.henry.kite.airplay.plist.asArray
 import com.henry.kite.airplay.plist.asBool
 import com.henry.kite.airplay.plist.asDict
@@ -31,6 +32,9 @@ internal class ModernSessionSetup(
     private val clock: MirrorClock,
     private val timingProtocol: String = preferredMirrorTiming(receiver.features, receiver.sourceVersion),
     private val allowAudioFeedback: Boolean = true,
+    private val audioCodec: MirrorAudioCodec = MirrorAudioCodec.ALAC,
+    private val playout: MirrorPlayout = MirrorPlayout.NORMAL,
+    private val receiverInfo: PlistValue.Dict? = null,
 ) {
 
     class SetupResult(
@@ -48,6 +52,8 @@ internal class ModernSessionSetup(
 
     /** The audio SETUP's URI — RECORD and SET_PARAMETER share it. */
     var audioUri: String = ""
+        private set
+    var volume: ReceiverVolumeControl? = null
         private set
 
     private class ControlResult(
@@ -85,6 +91,7 @@ internal class ModernSessionSetup(
                     shk = mixedKey,
                     shiv = videoIv,
                     uri = videoUri,
+                    latencyMs = playout.videoMs,
                 ),
             ).requireSuccess("SETUP (stream)")
             if (control.timing == "NTP") timing.probeAdvertisedPort(receiver.address, streamResponse)
@@ -99,6 +106,7 @@ internal class ModernSessionSetup(
                 chacha = ChaChaFrameCipher(sharedSecret, videoConnectionId),
                 modern = true,
                 clock = clock,
+                playoutLeadMs = playout.videoMs,
             )
         }
 
@@ -180,6 +188,8 @@ internal class ModernSessionSetup(
                 uri = audioUri,
                 layout = layout,
                 feedbackSeed = seed,
+                codec = audioCodec,
+                latencySamples = playout.audioSamples,
             )
         }
         val audioResponse = audioSetup.response.requireSuccess("SETUP (audio)")
@@ -195,13 +205,18 @@ internal class ModernSessionSetup(
             streamKey = audioShk,
             clock = clock,
             timingProtocol = timingProtocol,
+            codec = audioCodec,
+            useRed = receiver.features.supportsAudioRed,
+            playout = playout,
         )
         sender.start()
 
         // Real senders set the receiver volume after the audio SETUP — twice
         // in captured pcaps, on the audio URI itself. Without this the Mac
         // may start the stream muted.
-        client.setInitialMirrorVolume(audioUri)
+        if (allowAudioFeedback) {
+            volume = ReceiverVolumeControl(client, audioUri).also { it.initialize(receiver, receiverInfo) }
+        }
         sender.startFeedback(audioSetup, sharedSecret)
         Log.i(
             TAG,

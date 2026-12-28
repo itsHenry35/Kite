@@ -40,6 +40,7 @@ data class MirrorSettings(
     val frameRate: FrameRate = FrameRate.FPS30,
     val bitRateMbps: Int = BIT_RATE_AUTO,
     val mutePhoneAudio: Boolean = false,
+    val ignoreReceiverResolutionLimit: Boolean = false,
 ) {
     /** Bits per second for [MirrorService], or 0 to derive it from the size. */
     fun bitRateBps(): Int = if (bitRateMbps == BIT_RATE_AUTO) 0 else bitRateMbps * 1_000_000

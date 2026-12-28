@@ -95,4 +95,7 @@
     <string name="settings_section_audio">音声</string>
     <string name="settings_mute_phone_audio">キャスト中はスマートフォンをミュート</string>
     <string name="settings_mute_phone_audio_summary">レシーバーに音声を送信している間、スマートフォンのメディア音声を消します。</string>
+    <string name="receiver_volume">受信機の音量</string>
+    <string name="settings_ignore_receiver_resolution_limit">受信機の解像度上限を無視</string>
+    <string name="settings_ignore_receiver_resolution_limit_summary">選択した解像度を使います。受信機によっては映像が表示されない場合があります。</string>
 </resources>

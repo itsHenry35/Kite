@@ -58,6 +58,7 @@ fun SettingsScreen(
     onSelectQuality: (Quality) -> Unit,
     onSelectFrameRate: (FrameRate) -> Unit,
     onSelectBitRate: (Int) -> Unit,
+    onIgnoreReceiverResolutionLimitChange: (Boolean) -> Unit,
     onMutePhoneAudioChange: (Boolean) -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onShareLogs: () -> Unit,
@@ -114,6 +115,20 @@ fun SettingsScreen(
                         title = stringResource(R.string.quality_title),
                         summary = settings.quality.label(),
                         onClick = { showQualityPicker = true },
+                    )
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.settings_ignore_receiver_resolution_limit)) },
+                        supportingContent = {
+                            Text(stringResource(R.string.settings_ignore_receiver_resolution_limit_summary))
+                        },
+                        trailingContent = {
+                            Switch(checked = settings.ignoreReceiverResolutionLimit, onCheckedChange = null)
+                        },
+                        modifier = Modifier.toggleable(
+                            value = settings.ignoreReceiverResolutionLimit,
+                            role = Role.Switch,
+                            onValueChange = onIgnoreReceiverResolutionLimitChange,
+                        ),
                     )
                     SettingsRow(
                         title = stringResource(R.string.settings_frame_rate),

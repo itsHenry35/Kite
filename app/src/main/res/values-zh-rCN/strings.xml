@@ -107,4 +107,7 @@
     <string name="settings_section_audio">音频</string>
     <string name="settings_mute_phone_audio">投屏时静音手机</string>
     <string name="settings_mute_phone_audio_summary">向接收器传输音频时，关闭手机的媒体声音。</string>
+    <string name="receiver_volume">接收器音量</string>
+    <string name="settings_ignore_receiver_resolution_limit">忽略接收器分辨率上限</string>
+    <string name="settings_ignore_receiver_resolution_limit_summary">按所选分辨率投屏。部分接收器可能无法显示画面。</string>
 </resources>

@@ -95,4 +95,7 @@
     <string name="settings_section_audio">Audio</string>
     <string name="settings_mute_phone_audio">Silenciar el teléfono al transmitir</string>
     <string name="settings_mute_phone_audio_summary">Silencia el audio multimedia del teléfono al enviarlo a un receptor.</string>
+    <string name="receiver_volume">Volumen del receptor</string>
+    <string name="settings_ignore_receiver_resolution_limit">Ignorar el límite de resolución del receptor</string>
+    <string name="settings_ignore_receiver_resolution_limit_summary">Usa la resolución seleccionada. Es posible que algunos receptores no puedan mostrar la imagen.</string>
 </resources>

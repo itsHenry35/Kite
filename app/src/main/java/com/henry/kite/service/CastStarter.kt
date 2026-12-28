@@ -33,5 +33,6 @@ suspend fun startCast(
         bitRate = settings.bitRateBps(),
         audioOnly = audioOnly,
         videoOnly = videoOnly,
+        ignoreReceiverResolutionLimit = settings.ignoreReceiverResolutionLimit,
     )
 }
