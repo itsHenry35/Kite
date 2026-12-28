@@ -98,4 +98,20 @@
     <string name="receiver_volume">受信機の音量</string>
     <string name="settings_ignore_receiver_resolution_limit">受信機の解像度上限を無視</string>
     <string name="settings_ignore_receiver_resolution_limit_summary">選択した解像度を使います。受信機によっては映像が表示されない場合があります。</string>
+    <string name="update_check">アップデートを確認</string>
+    <string name="update_checking">アップデートを確認中…</string>
+    <string name="update_current">Kite は最新です。</string>
+    <string name="update_available">アップデートがあります</string>
+    <string name="update_version">Kite %1$s が GitHub で公開されています。</string>
+    <string name="update_download">ダウンロード</string>
+    <string name="update_downloading">アップデートをダウンロード中…</string>
+    <string name="update_progress">%1$d%%</string>
+    <string name="update_ready">ダウンロードが完了しました</string>
+    <string name="update_confirm_install">Android のインストーラを開いて Kite を更新します。</string>
+    <string name="update_install">インストール</string>
+    <string name="update_permission">この提供元からのアプリのインストールを Kite に許可してから、ここに戻ってください。</string>
+    <string name="update_invalid_release">インストール済みの Kite または GitHub のリリースと一致しない更新です。</string>
+    <string name="update_check_failed">GitHub でアップデートを確認できませんでした。</string>
+    <string name="update_download_failed">アップデートをダウンロードできませんでした。</string>
+    <string name="update_install_failed">Android のインストーラを開けませんでした。</string>
 </resources>

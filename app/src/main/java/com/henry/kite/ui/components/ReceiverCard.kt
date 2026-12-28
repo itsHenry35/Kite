@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Cast
+import androidx.compose.material.icons.outlined.CastConnected
 import androidx.compose.material.icons.outlined.LaptopMac
 import androidx.compose.material.icons.outlined.Speaker
 import androidx.compose.material.icons.outlined.Tv
@@ -64,6 +65,7 @@ fun ReceiverCard(
     onLongClick: (() -> Unit)? = null,
     /** false drops the leading avatar; the Quick Settings picker keeps rows compact. */
     showAvatar: Boolean = true,
+    isActive: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -92,7 +94,11 @@ fun ReceiverCard(
     Card(
         shape = RoundedCornerShape(cornerRadius),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = if (isActive) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -148,12 +154,12 @@ fun ReceiverCard(
             }
 
             Icon(
-                imageVector = Icons.Outlined.Cast,
+                imageVector = if (isActive) Icons.Outlined.CastConnected else Icons.Outlined.Cast,
                 contentDescription = null,
-                tint = if (enabled) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
+                tint = when {
+                    isActive -> MaterialTheme.colorScheme.primary
+                    enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.outlineVariant
                 },
             )
         }

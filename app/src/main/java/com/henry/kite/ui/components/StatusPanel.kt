@@ -2,11 +2,9 @@ package com.henry.kite.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,11 +19,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -46,18 +44,13 @@ import com.henry.kite.R
 import com.henry.kite.airplay.session.SessionState
 import com.henry.kite.service.MirrorController
 
-/**
- * Session status strip above the receiver list.
- *
- * Contents cross-fade through [AnimatedContent] so a state change reads as one
- * surface updating rather than a row being swapped out.
- */
+/** Motion follows the connection phase while the live metrics update in place. */
 @Composable
 fun StatusPanel(state: SessionState, modifier: Modifier = Modifier) {
     val isError = state is SessionState.Failed
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = if (isError) {
             MaterialTheme.colorScheme.errorContainer
         } else {
@@ -65,20 +58,20 @@ fun StatusPanel(state: SessionState, modifier: Modifier = Modifier) {
         },
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
-            AnimatedContent(
-                targetState = state,
-                transitionSpec = {
-                    fadeIn(spring(stiffness = Spring.StiffnessMedium)) togetherWith
-                        fadeOut(tween(90))
-                },
-                label = "statusPanel",
-            ) { current ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AnimatedContent(
+                    targetState = state.statusIndicator(),
+                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                    label = "castPhase",
+                ) { current ->
                     StatusLeading(current)
-                    Spacer(Modifier.size(16.dp))
-                    StatusText(current, Modifier.weight(1f))
                 }
+                Spacer(Modifier.size(16.dp))
+                StatusText(state, Modifier.weight(1f))
             }
             if (state is SessionState.Mirroring || state is SessionState.StreamingAudio) ReceiverVolumeSlider()
         }
@@ -89,7 +82,7 @@ fun StatusPanel(state: SessionState, modifier: Modifier = Modifier) {
 private fun ReceiverVolumeSlider() {
     val volume by MirrorController.receiverVolume.collectAsState()
     val db = volume ?: return
-    var selection by remember(db) { mutableFloatStateOf(db) }
+    var selection by remember(db) { mutableFloatStateOf(db.coerceIn(-30f, 0f)) }
     Text(stringResource(R.string.receiver_volume), style = MaterialTheme.typography.labelMedium)
     Slider(
         value = selection,
@@ -99,20 +92,20 @@ private fun ReceiverVolumeSlider() {
     )
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StatusLeading(state: SessionState) {
-    when (state) {
-        is SessionState.Mirroring, is SessionState.StreamingAudio -> PulsingDot()
+private fun StatusLeading(indicator: StatusIndicator) {
+    when (indicator) {
+        StatusIndicator.ACTIVE -> PulsingDot()
 
-        is SessionState.Failed -> Icon(
+        StatusIndicator.FAILED -> Icon(
             imageVector = Icons.Outlined.ErrorOutline,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onErrorContainer,
             modifier = Modifier.size(24.dp),
         )
 
-        else -> CircularProgressIndicator(
-            strokeWidth = 3.dp,
+        StatusIndicator.CONNECTING -> LoadingIndicator(
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.size(24.dp),
         )
@@ -141,7 +134,7 @@ private fun StatusText(state: SessionState, modifier: Modifier = Modifier) {
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
             color = onContainer,
         )
@@ -199,10 +192,10 @@ private fun formatRate(kilobitsPerSecond: Long): String = if (kilobitsPerSecond 
 private fun PulsingDot() {
     val transition = rememberInfiniteTransition(label = "pulse")
     val alpha by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.35f,
+        initialValue = 0.15f,
+        targetValue = 0.42f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
+            animation = tween(durationMillis = 1_400),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "pulseAlpha",
@@ -215,9 +208,10 @@ private fun PulsingDot() {
     ) {
         Box(
             Modifier
-                .size(12.dp)
+                .size(22.dp)
                 .alpha(alpha)
                 .background(MaterialTheme.colorScheme.primary, CircleShape),
         )
+        Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
     }
 }

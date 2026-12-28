@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Multicast is how mDNS discovery works; without it JmDNS sees nothing. -->
@@ -121,7 +122,7 @@
             </intent-filter>
         </service>
 
-        <!-- Read-only sharing of the diagnostic log bundle (Settings → Logs). -->
+        <!-- Read-only sharing of diagnostic logs and verified update packages. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

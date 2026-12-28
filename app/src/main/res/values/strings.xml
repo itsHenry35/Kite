@@ -112,4 +112,20 @@
     <string name="receiver_volume">Receiver volume</string>
     <string name="settings_ignore_receiver_resolution_limit">Ignore receiver resolution limit</string>
     <string name="settings_ignore_receiver_resolution_limit_summary">Use the selected resolution. Some receivers may be unable to display the video.</string>
+    <string name="update_check">Check for updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_current">Kite is up to date.</string>
+    <string name="update_available">Update available</string>
+    <string name="update_version">Kite %1$s is available on GitHub.</string>
+    <string name="update_download">Download</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_progress">%1$d%%</string>
+    <string name="update_ready">Update downloaded</string>
+    <string name="update_confirm_install">Open the Android installer to update Kite.</string>
+    <string name="update_install">Install</string>
+    <string name="update_permission">Allow Kite to install apps from this source, then return here.</string>
+    <string name="update_invalid_release">This update does not match the installed Kite build or the GitHub release.</string>
+    <string name="update_check_failed">Could not check GitHub for updates.</string>
+    <string name="update_download_failed">Could not download the update.</string>
+    <string name="update_install_failed">Could not open the Android installer.</string>
 </resources>

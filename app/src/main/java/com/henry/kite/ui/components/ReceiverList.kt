@@ -24,6 +24,7 @@ fun LazyListScope.receiverItems(
     onSelect: (AirPlayReceiver) -> Unit,
     onLongPress: ((AirPlayReceiver) -> Unit)? = null,
     showAvatar: Boolean = true,
+    activeReceiver: AirPlayReceiver? = null,
 ) {
     items(
         items = receivers,
@@ -49,6 +50,7 @@ fun LazyListScope.receiverItems(
                 null
             },
             showAvatar = showAvatar,
+            isActive = receiver == activeReceiver,
         )
     }
 }

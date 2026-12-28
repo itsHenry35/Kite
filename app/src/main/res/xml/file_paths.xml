@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Log bundles live in cacheDir/logs and are shared read-only. -->
+<!-- Only these app-private cache directories may be shared. -->
 <paths>
     <cache-path
         name="logs"
         path="logs/" />
+    <cache-path
+        name="updates"
+        path="updates/" />
 </paths>

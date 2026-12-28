@@ -98,4 +98,20 @@
     <string name="receiver_volume">接收器音量</string>
     <string name="settings_ignore_receiver_resolution_limit">忽略接收器解析度上限</string>
     <string name="settings_ignore_receiver_resolution_limit_summary">以選取的解析度投放。部分接收器可能無法顯示畫面。</string>
+    <string name="update_check">檢查更新</string>
+    <string name="update_checking">正在檢查更新…</string>
+    <string name="update_current">Kite 已是最新版本。</string>
+    <string name="update_available">發現新版本</string>
+    <string name="update_version">GitHub 已發布 Kite %1$s。</string>
+    <string name="update_download">下載</string>
+    <string name="update_downloading">正在下載更新…</string>
+    <string name="update_progress">%1$d%%</string>
+    <string name="update_ready">已下載更新</string>
+    <string name="update_confirm_install">開啟 Android 安裝程式以更新 Kite。</string>
+    <string name="update_install">安裝</string>
+    <string name="update_permission">允許 Kite 安裝來自這個來源的應用程式，然後返回這裡。</string>
+    <string name="update_invalid_release">更新檔與已安裝的 Kite 或 GitHub 發布版本不符。</string>
+    <string name="update_check_failed">無法從 GitHub 檢查更新。</string>
+    <string name="update_download_failed">無法下載更新。</string>
+    <string name="update_install_failed">無法開啟 Android 安裝程式。</string>
 </resources>

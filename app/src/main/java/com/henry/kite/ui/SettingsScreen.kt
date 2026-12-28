@@ -15,9 +15,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -47,10 +49,11 @@ import com.henry.kite.ui.components.ChoiceOption
 import com.henry.kite.ui.components.SettingsRow
 import com.henry.kite.ui.components.SettingsSection
 import com.henry.kite.ui.components.SingleChoiceDialog
+import com.henry.kite.ui.components.UpdateSettings
 import kotlin.math.roundToInt
 
 /** Settings, as its own screen. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(
     settings: MirrorSettings,
@@ -76,10 +79,10 @@ fun SettingsScreen(
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
+            LargeFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.settings_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = stringResource(R.string.action_back),
@@ -182,6 +185,7 @@ fun SettingsScreen(
                         title = stringResource(R.string.settings_about_version),
                         summary = versionLabel,
                     )
+                    UpdateSettings()
                     SettingsRow(
                         title = stringResource(R.string.settings_about_github),
                         summary = GITHUB_URL,
