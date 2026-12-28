@@ -1,6 +1,5 @@
 package com.henry.kite.airplay.session
 
-import android.util.Log
 import com.henry.kite.airplay.discovery.AirPlayReceiver
 import com.henry.kite.airplay.discovery.FeatureFlags
 import com.henry.kite.airplay.plist.BinaryPlistReader
@@ -9,7 +8,6 @@ import com.henry.kite.airplay.plist.asArray
 import com.henry.kite.airplay.plist.asDict
 import com.henry.kite.airplay.plist.asInt
 import com.henry.kite.airplay.plist.plistDict
-import com.henry.kite.airplay.rtsp.RtspClient
 import com.henry.kite.airplay.rtsp.RtspException
 import com.henry.kite.airplay.rtsp.RtspRequest
 import com.henry.kite.airplay.rtsp.RtspResponse
@@ -88,14 +86,6 @@ internal fun RtspResponse.mediaDataControlPort(): Int? = BinaryPlistReader.read(
     ?.get("streams").asArray()?.firstOrNull().asDict()
     ?.get("streamConnections").asDict()?.get("streamConnectionTypeMediaDataControl").asDict()
     ?.get("streamConnectionKeyPort").asInt()?.takeIf { it in 1..65535 }
-
-/** doubletake requestReceiverVolume: bound the request and accept a complete refusal. */
-internal suspend fun RtspClient.setInitialMirrorVolume(audioUri: String) {
-    repeat(2) {
-        val response = sendWithReadTimeout(ModernSetupRequests.modernVolume(audioUri), readTimeoutMs = 3_000)
-        if (!response.isSuccess) Log.w("MirrorAudio", "Receiver refused initial volume (${response.statusCode})")
-    }
-}
 
 internal fun RtspResponse.audioSetupPorts(): AudioSetupPorts {
     val stream = BinaryPlistReader.read(body).asDict()?.get("streams").asArray()?.firstOrNull().asDict()

@@ -95,4 +95,5 @@
     <string name="settings_section_audio">Audio</string>
     <string name="settings_mute_phone_audio">Couper le son du téléphone pendant la diffusion</string>
     <string name="settings_mute_phone_audio_summary">Coupe le son des médias sur le téléphone pendant leur diffusion vers un récepteur.</string>
+    <string name="receiver_volume">Volume du récepteur</string>
 </resources>

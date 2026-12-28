@@ -51,6 +51,8 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
     private val timingServer = TimingServer()
     private var requestCount = 0
     private var sessionUri: String = ""
+    var receiverVolume: ReceiverVolumeControl? = null
+        private set
 
     /** Carries the RTSP keep-alive for as long as the session is up. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -134,6 +136,13 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
         }
 
         startFeedbackLoop()
+        receiverVolume = ReceiverVolumeControl(sessionUri) { request ->
+            sendAuthorized(request.method, request.uri) {
+                request.headers.forEach { (name, value) -> header(name, value) }
+                sessionHeader?.let { header("Session", it) }
+                request.body?.let(::body)
+            }
+        }
         return stream
     }
 
@@ -281,6 +290,7 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
     }
 
     override fun close() {
+        receiverVolume = null
         feedbackJob?.cancel()
         scope.cancel()
         runCatching {

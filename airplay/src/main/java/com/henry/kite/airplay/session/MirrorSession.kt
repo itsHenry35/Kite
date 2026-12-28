@@ -57,6 +57,8 @@ class MirrorSession(
     private val credentialStore: CredentialStore,
     private val clientName: String,
     private val allowAudioFeedback: Boolean = true,
+    private val hasAacEld: () -> Boolean = { false },
+    wirelessNetwork: Boolean = false,
 ) : Closeable {
 
     /** Asked for the PIN on screen. Returning null aborts pairing. */
@@ -126,6 +128,12 @@ class MirrorSession(
     /** mDNS features merged with GET /info; drives FairPlay and media policy. */
     private var activeFeatures: FeatureFlags = receiver.features
     private var activeSourceVersion: String? = receiver.sourceVersion
+    private var receiverInfo: PlistValue.Dict? = null
+    private val playout = if (wirelessNetwork) MirrorPlayout.WIFI else MirrorPlayout.NORMAL
+    var audioCodec: MirrorAudioCodec = MirrorAudioCodec.ALAC
+        private set
+    val receiverVolume: ReceiverVolumeControl? get() = modernSetup?.volume ?: legacyHapVolume
+    private var legacyHapVolume: ReceiverVolumeControl? = null
 
     /** Previous sample, so [refreshStatistics] can turn totals into a rate. */
     private var lastStatsBytes = 0L
@@ -155,6 +163,7 @@ class MirrorSession(
         pinProvider: PinProvider,
         passwordProvider: PasswordProvider? = null,
         videoEnabled: Boolean = true,
+        selectCanvas: ((ReceiverVideoCapabilities) -> VideoCanvas)? = null,
     ): MirrorStream? {
         _state.value = SessionState.Connecting(receiver)
         this.passwordProvider = passwordProvider
@@ -183,7 +192,14 @@ class MirrorSession(
                 authenticate(client, pinProvider)
             } else {
                 sendAuthorized(client, SetupRequests.options()).requireSuccess("OPTIONS")
+                if (videoEnabled && selectCanvas != null) loadReceiverInfo(client)
                 null
+            }
+
+            val canvas = if (videoEnabled && selectCanvas != null) {
+                selectCanvas(receiverVideoCapabilities(activeFeatures, receiverInfo))
+            } else {
+                VideoCanvas(width, height)
             }
 
             // FairPlay key exchange: receivers unwrap the `ekey` from the first
@@ -212,6 +228,7 @@ class MirrorSession(
 
             var dataStream: MirrorStream?
             if (modern) {
+                audioCodec = mirrorAudioCodec(receiverInfo, hasAacEld)
                 val result = setupModernWithFallback(client, fairPlay, timing, videoEnabled)
                 dataStream = result.stream
                 skipRecord = result.skipRecord
@@ -234,6 +251,7 @@ class MirrorSession(
                     clientName,
                     clock,
                     allowAudioFeedback,
+                    receiverInfo,
                 )
                 val result = setup.setup(
                     credentials,
@@ -242,6 +260,7 @@ class MirrorSession(
                     videoEnabled = videoEnabled,
                 )
                 eventChannel = result.eventChannel
+                legacyHapVolume = result.volume
                 dataStream = result.stream
                 skipRecord = result.skipRecord
                 modernAudio = result.audio
@@ -252,8 +271,8 @@ class MirrorSession(
                     deviceId,
                     timing,
                     checkNotNull(fairPlay) { "Legacy SETUP requires a completed FairPlay exchange" },
-                    width,
-                    height,
+                    canvas.width,
+                    canvas.height,
                     frameRate,
                     videoEnabled,
                 )
@@ -269,19 +288,15 @@ class MirrorSession(
             // state keeps the resolution line out of the status panel and the
             // notification, while the rate still updates from the audio bytes.
             _state.value = if (videoEnabled) {
-                SessionState.Mirroring(receiver, width, height, frameRate)
+                SessionState.Mirroring(receiver, canvas.width, canvas.height, frameRate)
             } else {
                 SessionState.StreamingAudio(receiver)
             }
-            Log.i(TAG, "Mirroring session up: ${width}x$height@$frameRate to $receiver")
+            Log.i(TAG, "Mirroring session up: ${canvas.width}x${canvas.height}@$frameRate to $receiver")
             return dataStream
         } catch (e: Exception) {
             val requiresRepairing = e is PairingException &&
-                e.message?.contains("re-pairing", ignoreCase = true) == true
-            if (requiresRepairing) {
-                // Stored credentials are stale; drop them so the next attempt prompts.
-                credentialStore.forget(receiver.stableId)
-            }
+                (e.repairRequired || e.message?.contains("re-pairing", ignoreCase = true) == true)
             if (e is DigestRejectedException) {
                 // A rejected password must not survive: the next session has to
                 // ask the user again instead of looping on a known-bad value.
@@ -356,6 +371,9 @@ class MirrorSession(
             clock,
             timingProtocol,
             allowAudioFeedback,
+            audioCodec = audioCodec,
+            playout = playout,
+            receiverInfo = receiverInfo,
         )
         modernSetup = setup
         val mixedKey = fairPlay?.let(::streamMasterKey) ?: ByteArray(16).also(SecureRandom()::nextBytes)
@@ -393,15 +411,12 @@ class MirrorSession(
             return null
         }
 
-        val info = runCatching { fetchReceiverInfo(client) }
-            .onFailure { Log.w(TAG, "GET /info failed: ${it.message}") }
-            .getOrNull()
-        val features = FeatureFlags(receiver.features.raw or (info?.features ?: 0L))
-        activeFeatures = features
-        activeSourceVersion = info?.sourceVersion ?: receiver.sourceVersion
+        val info = loadReceiverInfo(client)
+        val features = activeFeatures
         Log.i(TAG, "[PAIR] pairing path: HAP (features=0x%X)".format(features.raw))
 
         val stored = credentialStore.load(receiver.stableId)
+        requireMatchingReceiverId(receiver.deviceId, info?.deviceId)
         Log.i(
             TAG,
             "[PAIR] stored credentials: " + when {
@@ -629,7 +644,23 @@ class MirrorSession(
         val features: Long?,
         val publicKey: ByteArray?,
         val sourceVersion: String?,
+        val deviceId: String?,
+        val plist: PlistValue.Dict,
     )
+
+    private suspend fun loadReceiverInfo(client: RtspClient): ReceiverProbe? {
+        val info = try {
+            fetchReceiverInfo(client)
+        } catch (e: RtspException) {
+            if (e is DigestRejectedException) throw e
+            Log.d(TAG, "GET /info unavailable", e)
+            null
+        }
+        receiverInfo = info?.plist
+        activeFeatures = FeatureFlags(receiver.features.raw or (info?.features ?: 0L))
+        activeSourceVersion = info?.sourceVersion ?: receiver.sourceVersion
+        return info
+    }
 
     /**
      * GET /info, the same probe doubletake runs before pairing. It reports the
@@ -647,7 +678,7 @@ class MirrorSession(
         if (!response.isSuccess) {
             throw RtspException("GET /info returned ${response.statusCode} ${response.reason}")
         }
-        val dict = BinaryPlistReader.read(response.body).asDict()
+        val dict = runCatching { BinaryPlistReader.read(response.body).asDict() }.getOrNull()
             ?: throw RtspException("GET /info body was not a plist dictionary")
         Log.i(
             TAG,
@@ -663,6 +694,8 @@ class MirrorSession(
             features = dict["features"]?.asLong(),
             publicKey = dict["pk"]?.asData(),
             sourceVersion = dict["sourceVersion"]?.asString(),
+            deviceId = (dict["deviceID"] ?: dict["deviceid"]).asString(),
+            plist = dict,
         )
     }
 
@@ -717,7 +750,6 @@ class MirrorSession(
         val eiv = ByteArray(16).also(random::nextBytes)
         val aeskey = ByteArray(16).also(random::nextBytes)
         val ekey = fpsap.wrapKey(aeskey)
-        Log.i(TAG, "FairPlay aeskey (16 bytes): ${aeskey.toHex()}")
         return FairPlayKeys(aeskey = aeskey, eiv = eiv, ekey = ekey)
     }
 
@@ -1025,6 +1057,11 @@ class MirrorSession(
         )
         lastVideoBytes = videoBytes
         lastAudioBytes = audioBytes
+    }
+
+    fun updateVideoFormat(width: Int, height: Int, frameRate: Int) {
+        val current = _state.value as? SessionState.Mirroring ?: return
+        _state.compareAndSet(current, current.copy(width = width, height = height, frameRate = frameRate))
     }
 
     private var lastVideoBytes = 0L

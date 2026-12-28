@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.henry.kite.airplay.pairing.PairingCredentials
+import com.henry.kite.airplay.pairing.PairingException
 import com.henry.kite.airplay.pairing.PairingProtocol
 import com.henry.kite.airplay.session.CredentialStore
 import kotlinx.coroutines.flow.first
@@ -30,7 +31,10 @@ class DataStoreCredentialStore(private val context: Context) : CredentialStore {
 
     override suspend fun load(receiverId: String): PairingCredentials? {
         val raw = context.credentialDataStore.data.first()[key(receiverId)] ?: return null
-        return runCatching { decode(raw) }.getOrNull()
+        return runCatching { decode(raw) }.getOrElse { error ->
+            throw PairingException("Saved AirPlay pairing cannot be read", repairRequired = true)
+                .also { it.initCause(error) }
+        }
     }
 
     override suspend fun save(receiverId: String, credentials: PairingCredentials, receiverName: String?) {
@@ -92,13 +96,27 @@ class DataStoreCredentialStore(private val context: Context) : CredentialStore {
 
     private fun decode(raw: String): PairingCredentials {
         val json = JSONObject(raw)
-        return PairingCredentials(
+        val protocolName = json.optString(FIELD_PROTOCOL)
+        val protocol = if (protocolName.isEmpty()) PairingProtocol.HAP_LEGACY else PairingProtocol.valueOf(protocolName)
+        val credentials = PairingCredentials(
             clientId = json.getString(FIELD_CLIENT_ID),
             clientSeed = json.getString(FIELD_CLIENT_SEED).fromBase64(),
             receiverPublicKey = json.getString(FIELD_RECEIVER_KEY).fromBase64(),
             receiverId = json.getString(FIELD_RECEIVER_ID),
-            protocol = PairingProtocol.fromStored(json.optString(FIELD_PROTOCOL)),
+            protocol = protocol,
         )
+        require(credentials.clientSeed.size == 32)
+        require(credentials.receiverPublicKey.size in setOf(0, 32))
+        when (protocol) {
+            PairingProtocol.RAW -> require(credentials.receiverPublicKey.size == 32)
+
+            PairingProtocol.HAP_SCREEN_CAPTURE -> require(
+                credentials.receiverPublicKey.size == 32 && credentials.receiverId.isNotBlank(),
+            )
+
+            else -> require(credentials.receiverPublicKey.isEmpty() == credentials.receiverId.isEmpty())
+        }
+        return credentials
     }
 
     private fun ByteArray.toBase64(): String = Base64.encodeToString(this, Base64.NO_WRAP)

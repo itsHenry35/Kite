@@ -48,6 +48,7 @@ class AirPlay2Session(
 ) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var active: Connection? = null
+    val receiverVolume: ReceiverVolumeControl? get() = active?.volume
     private val clock = MirrorClock()
     private var senderIdentifier = UUID.randomUUID().toString()
 
@@ -65,6 +66,7 @@ class AirPlay2Session(
             open(resolvePassword, tryPtp = false)
         }
         val established = checkNotNull(active)
+        established.uri?.let { established.volume = ReceiverVolumeControl(established.client, it, established.session) }
         scope.launch {
             while (isActive && established.client.isConnected) {
                 delay(2_000)
@@ -102,7 +104,7 @@ class AirPlay2Session(
 
     private suspend fun authenticate(client: RtspClient, info: PlistValue.Dict, features: FeatureFlags): SessionKeys {
         val stored = credentialStore.load(receiver.stableId)
-        checkReceiverIdentity(info)
+        requireMatchingReceiverId(receiver.deviceId, (info["deviceID"] ?: info["deviceid"]).asString())
         if (stored != null && stored.receiverPublicKey.isNotEmpty()) {
             if (stored.protocol == PairingProtocol.RAW) throw RtspException("Direct audio requires HAP credentials")
             senderIdentifier = stored.clientId
@@ -116,14 +118,6 @@ class AirPlay2Session(
             throw RtspException("Direct audio requires an existing persistent pairing")
         }
         return pairTransient(client)
-    }
-
-    private fun checkReceiverIdentity(info: PlistValue.Dict) {
-        val advertisedId = receiver.deviceId ?: return
-        val reportedId = (info["deviceID"] ?: info["deviceid"]).asString() ?: return
-        if (!advertisedId.replace(":", "").equals(reportedId.replace(":", ""), ignoreCase = true)) {
-            throw PairingException("Direct audio receiver reported a different device ID")
-        }
     }
 
     /** doubletake pairAudioTransient uses the verified M4 secret directly for HAP framing. */
@@ -265,6 +259,7 @@ class AirPlay2Session(
         var data: DatagramSocket? = null
         var control: DatagramSocket? = null
         var stream: ModernAudioStream? = null
+        var volume: ReceiverVolumeControl? = null
 
         suspend fun sendMedia(request: RtspRequest): RtspResponse {
             val withSession = session?.let { request.copy(headers = request.headers + ("Session" to it)) } ?: request

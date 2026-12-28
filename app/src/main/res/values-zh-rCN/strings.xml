@@ -107,4 +107,5 @@
     <string name="settings_section_audio">音频</string>
     <string name="settings_mute_phone_audio">投屏时静音手机</string>
     <string name="settings_mute_phone_audio_summary">向接收器传输音频时，关闭手机的媒体声音。</string>
+    <string name="receiver_volume">接收器音量</string>
 </resources>

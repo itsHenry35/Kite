@@ -5,6 +5,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.os.Handler
@@ -41,6 +42,7 @@ class ScreenEncoder(
     private val maxLongEdge: Int,
     /** The session's bitrate override, re-applied when the size changes. */
     private val bitRateOverride: Int?,
+    val hevc: Boolean = false,
 ) : Closeable {
 
     private val displayManager =
@@ -56,6 +58,7 @@ class ScreenEncoder(
 
     /** Dimensions currently being encoded; swaps on rotation. */
     private var currentFormat: VideoFormat = format
+    private val mime = if (hevc) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
 
     private var currentRotation: Int = Surface.ROTATION_0
     private var projectionCallback: MediaProjection.Callback? = null
@@ -66,7 +69,7 @@ class ScreenEncoder(
      * dimensions, so the sender can put the new geometry in the stream header.
      */
     @Volatile
-    var onDimensionsChanged: ((width: Int, height: Int) -> Unit)? = null
+    var onFormatChanged: ((VideoFormat) -> Unit)? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayChanged(displayId: Int) {
@@ -105,7 +108,7 @@ class ScreenEncoder(
         }
         projectionCallback = callback
 
-        val encoder = MediaCodec.createEncoderByType(MIME_H264)
+        val encoder = MediaCodec.createEncoderByType(mime)
         codec = encoder
         val frames = VideoFrameQueue({ trySend(it).isSuccess }, ::requestKeyFrame)
 
@@ -183,7 +186,7 @@ class ScreenEncoder(
     }
 
     private fun mediaFormatFor(target: VideoFormat): MediaFormat =
-        MediaFormat.createVideoFormat(MIME_H264, target.width, target.height).apply {
+        MediaFormat.createVideoFormat(mime, target.width, target.height).apply {
             setInteger(
                 MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface,
@@ -204,12 +207,17 @@ class ScreenEncoder(
             setInteger("max-bitrate", target.bitRate)
 
             // Receivers accept Baseline, and it is the safest common denominator.
-            setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
             // Level 4.1 caps the rate control near 50 Mbps — silently clamping
             // the slider's 200 and starving motion frames. Level 5.2 is what
             // 2400p120 requires anyway; configure() falls back to 4.1 when a
             // device cannot do it.
-            setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel52)
+            if (hevc) {
+                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.HEVCProfileMain)
+                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            } else {
+                setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline)
+                setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel52)
+            }
 
             // Repeat the last frame when the screen is static, otherwise the
             // receiver's decoder stalls and playback looks frozen.
@@ -227,6 +235,7 @@ class ScreenEncoder(
         try {
             encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         } catch (e: Exception) {
+            if (hevc) throw e
             Log.w(TAG, "Level 5.2 rejected; falling back to 4.1", e)
             format.setInteger(
                 MediaFormat.KEY_LEVEL,
@@ -245,31 +254,40 @@ class ScreenEncoder(
      */
     private fun rebuildForRotation() {
         val screen = display
-        val virtualDisplay = virtualDisplay
-        val oldCodec = codec
-        val oldSurface = inputSurface
-        if (screen == null || virtualDisplay == null) return
-        if (oldCodec == null || oldSurface == null) return
+        if (screen == null) return
 
         val (realWidth, realHeight) = screen.realSize()
+        val landscape = realWidth >= realHeight
+        val long = maxOf(format.width, format.height)
+        val short = minOf(format.width, format.height)
+        val maxWidth = if (landscape) long else short
+        val maxHeight = if (landscape) short else long
+        val scale = minOf(1.0, maxWidth.toDouble() / realWidth, maxHeight.toDouble() / realHeight)
         val rotated = VideoFormat.forDisplay(
-            displayWidth = realWidth,
-            displayHeight = realHeight,
+            displayWidth = (realWidth * scale).toInt(),
+            displayHeight = (realHeight * scale).toInt(),
             maxLongEdge = maxLongEdge,
-            frameRate = format.frameRate,
+            frameRate = currentFormat.frameRate,
             bitRate = bitRateOverride,
         )
-        if (rotated.width == currentFormat.width && rotated.height == currentFormat.height) return
+        replaceEncoder(rotated)
+    }
 
+    private fun replaceEncoder(target: VideoFormat) {
+        if (target == currentFormat) return
+        val virtualDisplay = virtualDisplay ?: return
+        val oldCodec = codec ?: return
+        val oldSurface = inputSurface ?: return
         Log.i(
             TAG,
-            "Rotation: rebuilding encoder ${currentFormat.width}x${currentFormat.height}" +
-                " -> ${rotated.width}x${rotated.height}",
+            "Rebuilding encoder at ${target.width}x${target.height}@${target.frameRate}",
         )
+        var replacement: MediaCodec? = null
+        var replacementSurface: Surface? = null
         runCatching {
-            val newCodec = MediaCodec.createEncoderByType(MIME_H264)
-            configureEncoder(newCodec, rotated)
-            val newSurface = newCodec.createInputSurface()
+            val newCodec = MediaCodec.createEncoderByType(mime).also { replacement = it }
+            configureEncoder(newCodec, target)
+            val newSurface = newCodec.createInputSurface().also { replacementSurface = it }
             newCodec.setCallback(
                 codecCallback ?: error("encoder callback unavailable"),
                 handler,
@@ -277,19 +295,33 @@ class ScreenEncoder(
             newCodec.start()
 
             virtualDisplay.setSurface(null)
+            virtualDisplay.resize(target.width, target.height, densityDpi)
+            virtualDisplay.setSurface(newSurface)
             runCatching { oldCodec.stop() }
             runCatching { oldCodec.release() }
             runCatching { oldSurface.release() }
             codec = newCodec
             inputSurface = newSurface
-            currentFormat = rotated
-
-            virtualDisplay.resize(rotated.width, rotated.height, densityDpi)
-            virtualDisplay.setSurface(newSurface)
-            onDimensionsChanged?.invoke(rotated.width, rotated.height)
+            currentFormat = target
+            onFormatChanged?.invoke(target)
         }.onFailure { error ->
-            Log.e(TAG, "Rotation rebuild failed; restoring the old capture", error)
-            runCatching { virtualDisplay.setSurface(oldSurface) }
+            Log.e(TAG, "Encoder rebuild failed; restoring the old capture", error)
+            runCatching { replacement?.release() }
+            runCatching { replacementSurface?.release() }
+            runCatching {
+                virtualDisplay.resize(currentFormat.width, currentFormat.height, densityDpi)
+                virtualDisplay.setSurface(oldSurface)
+            }
+        }
+    }
+
+    fun adapt(bitsPerSecond: Int, framesPerSecond: Int) {
+        handler?.post {
+            if (framesPerSecond != currentFormat.frameRate) {
+                replaceEncoder(currentFormat.copy(bitRate = bitsPerSecond, frameRate = framesPerSecond))
+            } else {
+                applyBitRate(bitsPerSecond)
+            }
         }
     }
 
@@ -305,16 +337,13 @@ class ScreenEncoder(
     }
 
     /** Adjusts bitrate mid-session; used when the send queue starts backing up. */
-    fun setBitRate(bitsPerSecond: Int) {
-        handler?.post {
-            runCatching {
-                codec?.setParameters(
-                    android.os.Bundle().apply {
-                        putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitsPerSecond)
-                    },
-                )
-            }.onFailure { Log.w(TAG, "Bitrate change failed", it) }
-        }
+    private fun applyBitRate(bitsPerSecond: Int) {
+        runCatching {
+            codec?.setParameters(
+                android.os.Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitsPerSecond) },
+            )
+            currentFormat = currentFormat.copy(bitRate = bitsPerSecond)
+        }.onFailure { Log.w(TAG, "Bitrate change failed", it) }
     }
 
     private fun emit(buffer: ByteBuffer, info: MediaCodec.BufferInfo): EncodedFrame? {
@@ -330,6 +359,8 @@ class ScreenEncoder(
             presentationTimeUs = info.presentationTimeUs,
             isKeyFrame = isKeyFrame,
             isCodecConfig = isConfig,
+            width = currentFormat.width,
+            height = currentFormat.height,
         )
     }
 
@@ -350,7 +381,6 @@ class ScreenEncoder(
 
     private companion object {
         const val TAG = "ScreenEncoder"
-        const val MIME_H264 = MediaFormat.MIMETYPE_VIDEO_AVC
         const val VIRTUAL_DISPLAY_NAME = "Kite"
         const val BITRATE_MODE_CBR = MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
 
@@ -358,6 +388,19 @@ class ScreenEncoder(
         const val STATIC_FRAME_REPEAT_US = 100_000L
     }
 }
+
+/** Check for a hardware surface encoder before advertising the high-resolution path. */
+fun supportsHevcScreen(format: VideoFormat): Boolean = runCatching {
+    MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+        if (!info.isEncoder || !info.isHardwareAccelerated) return@any false
+        val mime = MediaFormat.MIMETYPE_VIDEO_HEVC
+        if (mime !in info.supportedTypes) return@any false
+        val caps = info.getCapabilitiesForType(mime)
+        val video = caps.videoCapabilities ?: return@any false
+        MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface in caps.colorFormats &&
+            video.areSizeAndRateSupported(format.width, format.height, format.frameRate.toDouble())
+    }
+}.getOrDefault(false)
 
 private fun Display.realSize(): Pair<Int, Int> {
     val point = android.graphics.Point()

@@ -95,4 +95,5 @@
     <string name="settings_section_audio">Áudio</string>
     <string name="settings_mute_phone_audio">Silenciar o celular durante a transmissão</string>
     <string name="settings_mute_phone_audio_summary">Silencia o som de mídia do celular ao transmitir áudio para um receptor.</string>
+    <string name="receiver_volume">Volume do receptor</string>
 </resources>

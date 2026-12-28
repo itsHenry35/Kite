@@ -79,4 +79,6 @@ class EncodedFrame(
     val isKeyFrame: Boolean,
     /** True for the SPS/PPS blob the encoder emits before the first real frame. */
     val isCodecConfig: Boolean,
+    val width: Int = 0,
+    val height: Int = 0,
 )

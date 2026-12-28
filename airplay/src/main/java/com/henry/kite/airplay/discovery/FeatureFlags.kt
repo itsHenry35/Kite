@@ -60,7 +60,10 @@ value class FeatureFlags(val raw: Long) {
 
     /** Bit 27. The pre-tvOS-10.2 SHA-1 SRP flow. */
     val supportsLegacyPairing: Boolean get() = has(27)
+    val supports1080pScreen: Boolean get() = has(28)
     val supportsRaop: Boolean get() = has(30)
+    val supportsVolumeControl: Boolean get() = has(32)
+    val isThirdPartyTv: Boolean get() = isThirdPartyReceiver && has(49)
 
     val supportsUnifiedMediaControl: Boolean get() = has(38)
     val supportsBufferedAudio: Boolean get() = has(40)
@@ -71,6 +74,7 @@ value class FeatureFlags(val raw: Long) {
     /** Bit 59. Audio SETUP describes RTP/RTCP using streamConnections. */
     val supportsAudioStreamConnections: Boolean get() = has(59)
     val supportsAudioMediaDataControl: Boolean get() = has(60)
+    val supportsAudioRed: Boolean get() = has(61)
 
     /** Bit 42. Receiver accepts more than H.264 for mirroring, i.e. HEVC. */
     val supportsScreenMultiCodec: Boolean get() = has(42)

@@ -35,10 +35,12 @@ internal class AudioLatencyFeedback(
     private val destination: InetSocketAddress,
     private val sharedSecret: ByteArray,
     private val seed: Long,
+    private val playout: MirrorPlayout,
     private val changeLatency: (Int) -> Unit,
 ) : Closeable {
     private val socket = Socket()
-    private val latency = MirrorAudioLatency()
+    private val latency = MirrorAudioLatency(playout)
+    private val updateLock = Any()
 
     fun start() {
         thread(isDaemon = true, name = "kite-audio-feedback") {
@@ -51,7 +53,7 @@ internal class AudioLatencyFeedback(
                 if (!socket.isClosed) Log.d(TAG, "Audio feedback ended", e)
             } finally {
                 close()
-                changeLatency(ModernAudioStream.MIRROR_AUDIO_LEAD_SAMPLES)
+                synchronized(updateLock) { changeLatency(playout.audioSamples) }
             }
         }
     }
@@ -78,7 +80,7 @@ internal class AudioLatencyFeedback(
     private fun readReport(body: ByteArray): Int = runCatching {
         val dict = checkNotNull(BinaryPlistReader.read(body).asDict())
         parseAudioPerformanceReport(dict)?.let { report ->
-            latency.apply(report)?.let(changeLatency)
+            synchronized(updateLock) { latency.apply(report)?.let(changeLatency) }
         }
         0
     }.getOrElse {
@@ -87,6 +89,10 @@ internal class AudioLatencyFeedback(
     }
 
     override fun close() = socket.close()
+
+    fun onSenderDeadlineMiss() = synchronized(updateLock) {
+        latency.reset()?.let(changeLatency)
+    }
 
     private fun ByteArray.matchesTag(offset: Int, tag: String): Boolean =
         tag.indices.all { this[offset + it] == tag[it].code.toByte() }
@@ -164,7 +170,7 @@ private fun PlistValue?.integralIn(range: LongRange): Long {
 }
 
 /** doubletake applyPerformanceReport with the normal 85 ms mirror profile. */
-internal class MirrorAudioLatency {
+internal class MirrorAudioLatency(private val playout: MirrorPlayout = MirrorPlayout.NORMAL) {
     private val reports = ArrayDeque<AudioPerformanceReport>()
     private var tier = 0
 
@@ -179,15 +185,22 @@ internal class MirrorAudioLatency {
 
             tier > 0 && glitches > 0.2 -> tier - 1
 
-            glitches == 0.0 && duration >= 60 && tier < TIERS_MS.lastIndex &&
-                TIERS_MS[tier] - TIERS_MS[tier + 1] < deadline -> tier + 1
+            glitches == 0.0 && duration >= 60 && tier < REDUCTION_MS.lastIndex &&
+                REDUCTION_MS[tier + 1] - REDUCTION_MS[tier] < deadline -> tier + 1
 
             else -> tier
         }
         if (next == tier) return null
         tier = next
         reports.clear()
-        return TIERS_MS[tier] * 44_100 / 1_000
+        return (playout.audioMs - REDUCTION_MS[tier]) * 44_100 / 1_000
+    }
+
+    fun reset(): Int? {
+        if (tier == 0) return null
+        tier = 0
+        reports.clear()
+        return playout.audioSamples
     }
 
     private fun retainRecentReports(): Long {
@@ -203,6 +216,6 @@ internal class MirrorAudioLatency {
     }
 
     private companion object {
-        val TIERS_MS = intArrayOf(85, 81, 75, 71, 65)
+        val REDUCTION_MS = intArrayOf(0, 4, 10, 14, 20)
     }
 }

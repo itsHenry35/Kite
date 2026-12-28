@@ -1,5 +1,6 @@
 package com.henry.kite.capture
 
+import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.media.MediaFormat
@@ -43,6 +44,37 @@ object AudioCodecSupport {
     /** True when some encoder on this device offers the ELD profile. */
     fun hasEldEncoder(): Boolean = aacEncoders().any { it.supportsEld }
 
+    /** AirPlay's ELD mask requires 480 samples at 44.1 kHz in stereo. */
+    fun findAirPlayEldEncoder(): String? = aacEncoders().firstOrNull {
+        it.supportsEld && runCatching { checkEldConfiguration(it.name) }.getOrDefault(false)
+    }?.name
+
+    private fun checkEldConfiguration(name: String): Boolean {
+        val codec = MediaCodec.createByCodecName(name)
+        try {
+            codec.configure(eldEncoderFormat(AudioFormat()), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+            val info = MediaCodec.BufferInfo()
+            val silence = ByteArray(AudioFormat.SAMPLES_PER_FRAME * AudioFormat.CHANNEL_COUNT * 2)
+            repeat(5) { frame ->
+                val index = codec.dequeueInputBuffer(25_000)
+                if (index >= 0) {
+                    checkNotNull(codec.getInputBuffer(index)).put(silence)
+                    codec.queueInputBuffer(index, 0, silence.size, frame * 11_000L, 0)
+                }
+                val output = codec.dequeueOutputBuffer(info, 25_000)
+                if (output == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val csd = codec.outputFormat.getByteBuffer("csd-0") ?: return false
+                    return isAirPlayEldConfig(ByteArray(csd.remaining()).also(csd.duplicate()::get))
+                }
+                if (output >= 0) codec.releaseOutputBuffer(output, false)
+            }
+            return false
+        } finally {
+            codec.release()
+        }
+    }
+
     /** Dumps what was found, so a device's real capabilities land in the log. */
     fun logSupport() {
         val encoders = aacEncoders()
@@ -76,4 +108,13 @@ object AudioCodecSupport {
         CodecProfileLevel.AACObjectXHE -> "xHE"
         else -> "profile$profile"
     }
+}
+
+/** AudioSpecificConfig: escaped object 39, 44.1 kHz, stereo and 480-sample ELD. */
+internal fun isAirPlayEldConfig(config: ByteArray): Boolean {
+    if (config.size < 3) return false
+    val a = config[0].toInt() and 0xff
+    val b = config[1].toInt() and 0xff
+    val c = config[2].toInt() and 0xff
+    return a == 0xf8 && b == 0xe8 && c and 0xf1 == 0x50
 }

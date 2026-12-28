@@ -87,4 +87,5 @@ class SessionKeys(
     override fun toString(): String = "SessionKeys(<redacted>)"
 }
 
-class PairingException(message: String, val tlvError: TlvError? = null) : Exception(message)
+class PairingException(message: String, val tlvError: TlvError? = null, val repairRequired: Boolean = false) :
+    Exception(message)

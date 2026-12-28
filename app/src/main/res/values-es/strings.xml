@@ -95,4 +95,5 @@
     <string name="settings_section_audio">Audio</string>
     <string name="settings_mute_phone_audio">Silenciar el teléfono al transmitir</string>
     <string name="settings_mute_phone_audio_summary">Silencia el audio multimedia del teléfono al enviarlo a un receptor.</string>
+    <string name="receiver_volume">Volumen del receptor</string>
 </resources>

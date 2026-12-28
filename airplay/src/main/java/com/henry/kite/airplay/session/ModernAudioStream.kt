@@ -40,25 +40,33 @@ class ModernAudioStream internal constructor(
     /** PTP uses the 28-byte TimeAnnounce; NTP uses the legacy 20-byte form. */
     private val timingProtocol: String = "PTP",
     private val direct: DirectAudioTiming? = null,
+    private val codec: MirrorAudioCodec = MirrorAudioCodec.ALAC,
+    private val useRed: Boolean = false,
+    private val playout: MirrorPlayout = MirrorPlayout.NORMAL,
 ) {
 
     // Mirroring audio RTP uses SSRC=0 (doubletake); the receiver does not
     // correlate audio by SSRC and working captures carry all-zero here.
     private val ssrc = direct?.takeIf { it.ptp == null }?.sessionId ?: 0
-    private val rtpClock = MirrorAudioRtpClock(direct?.let { Random.nextInt() } ?: SAMPLES_PER_FRAME.toInt())
+    private val rtpClock = MirrorAudioRtpClock(
+        direct?.let { Random.nextInt() } ?: codec.samplesPerFrame,
+        codec.samplesPerFrame,
+    )
     private val seq = AtomicLong(if (direct == null) 1L else Random.nextLong(0x10000))
     private val nonceCounter = AtomicLong(0)
 
     @Volatile
-    private var latencySamples = direct?.let { DIRECT_AUDIO_LEAD_SAMPLES } ?: MIRROR_AUDIO_LEAD_SAMPLES
+    private var latencySamples = direct?.let { DIRECT_AUDIO_LEAD_SAMPLES } ?: playout.audioSamples
     private var feedback: AudioLatencyFeedback? = null
+    internal var trace: (String) -> Unit = { Log.i(TAG, it) }
 
     /** seq → history entry; feeds redundancy blocks and retransmits. */
-    private val history = LinkedHashMap<Int, HistoryEntry>()
+    private val history = LinkedHashMap<Int, ByteArray>()
     private val historyLock = Any()
 
     /** The last [REDUNDANCY_DEPTH] sealed datagrams, replayed on every frame. */
     private val redundancyWindow = ArrayDeque<ByteArray>()
+    private val redFrames = ArrayDeque<AudioRedFrame>()
     private val redundancyLock = Any()
 
     /** Guards the one-time initial TimeAnnounce at the first real frame. */
@@ -73,8 +81,6 @@ class ModernAudioStream internal constructor(
 
     data class Statistics(val bytes: Long, val frames: Long)
     private var lastReportAt = 0L
-
-    private class HistoryEntry(val datagram: ByteArray, val frame: ByteArray, val rtpTime: Int)
 
     fun start() {
         // No TimeAnnounce here: announcing at SETUP time puts the playhead
@@ -168,6 +174,7 @@ class ModernAudioStream internal constructor(
             InetSocketAddress(remoteAddress, port),
             sharedSecret,
             seed,
+            playout,
             ::changeMirrorLatency,
         )
             .also { it.start() }
@@ -206,26 +213,13 @@ class ModernAudioStream internal constructor(
     fun sendDataFrame(frame: ByteArray, capturedAtNanos: Long, sourcePosition: Long?) {
         val rtp = rtpClock.next(sourcePosition)
         val seqNum = seq.getAndIncrement().toInt()
-
-        // Sealed primary (PT 0x60): ChaCha20-Poly1305 64x64, AAD = RTP
-        // timestamp + SSRC, nonce appended after the tag. The receiver reads
-        // that trailing nonce and decrypts with exactly that value, so the
-        // seal must use the same counter — sealing under a fixed nonce leaves
-        // every packet after the first failing Poly1305 at the receiver.
-        // Kept in the history ring for 0xd5/0xd6 retransmit requests.
-        val nonce = ByteArray(8)
-        val counter = nonceCounter.getAndIncrement()
-        for (i in 0 until 8) nonce[i] = ((counter ushr (8 * i)) and 0xFF).toByte()
         val first = syncClock.latest == null
-        val header = rtpHeader(rtp, seqNum, if (first && direct != null) 0xe0.toByte() else 0x60)
-        val sealed = OriginalChaCha20Poly1305(streamKey, nonce).seal(
-            aad = header.copyOfRange(4, 12),
-            plaintext = frame,
-        )
-        val primary = ByteArray(header.size + sealed.size + nonce.size)
-        header.copyInto(primary)
-        sealed.copyInto(primary, header.size)
-        nonce.copyInto(primary, header.size + sealed.size)
+        val payloadType = if (first && direct != null) 0xe0.toByte() else 0x60
+        val primary = sealAudio(rtpHeader(rtp, seqNum, payloadType), frame)
+        synchronized(historyLock) {
+            history[seqNum and 0xFFFF] = primary
+            if (history.size > RETRANSMIT_HISTORY) history.remove(history.keys.first())
+        }
 
         // First real frame: anchor the RTP↔timeline mapping right now, so the
         // announced playhead is ~one latency window ahead of actual arrival
@@ -234,49 +228,68 @@ class ModernAudioStream internal constructor(
             syncClock.latest?.let { sendSyncPacket(it, isFirst = first) }
         }
 
-        // The newest frame plus up to two previous ones, oldest first, each an
-        // independent packet replaying the same bytes (nonce included).
-        sendPrimary(primary)
+        restoreLatencyIfLate(capturedAtNanos)
+        val sentBytes = if (useRed) sendRed(AudioRedFrame(frame, rtp), seqNum, primary) else sendPrimary(primary)
+        reportSentFrame(seqNum, rtp, frame.size, sentBytes)
+    }
+
+    private fun sealAudio(header: ByteArray, payload: ByteArray, clearPrefix: ByteArray = ByteArray(0)): ByteArray {
+        val nonce = ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .putLong(nonceCounter.getAndIncrement()).array()
+        val sealed = OriginalChaCha20Poly1305(streamKey, nonce).seal(header.copyOfRange(4, 12), payload)
+        return header + clearPrefix + sealed + nonce
+    }
+
+    private fun sendRed(frame: AudioRedFrame, sequence: Int, primary: ByteArray): Int {
+        val red = composeAudioRed(frame, redFrames.toList())
+        val packet = red?.let { sealAudio(rtpHeader(frame.rtp, sequence, 0x61), it.frames, it.headers) } ?: primary
+        redFrames.addLast(frame)
+        if (redFrames.size > 2) redFrames.removeFirst()
+        send(packet, remoteDataPort)
+        return packet.size
+    }
+
+    private fun restoreLatencyIfLate(capturedAtNanos: Long) {
+        if (direct != null || latencySamples >= playout.audioSamples) return
+        val playoutDelayNanos = latencySamples * 1_000_000_000L / 44_100
+        if (System.nanoTime() - capturedAtNanos >= playoutDelayNanos) feedback?.onSenderDeadlineMiss()
+    }
+
+    private fun reportSentFrame(seqNum: Int, rtp: Int, frameSize: Int, sentBytes: Int) {
         if (seqNum % 100 == 1) {
-            Log.d(TAG, "audio frame seq=$seqNum bytes=${frame.size} rtp=$rtp")
+            trace("audio frame seq=$seqNum bytes=$frameSize rtp=$rtp")
         }
         // doubletake-style periodic sender report: proves frames keep moving
         // and shows the send rate next to the playout lead.
-        val now = android.os.SystemClock.elapsedRealtime()
+        val now = System.nanoTime() / 1_000_000L
         if (now - lastReportAt >= REPORT_INTERVAL_MS) {
             val elapsed = (now - lastReportAt) / 1000.0
             val frames = framesSent.incrementAndGet()
-            val bytes = bytesSent.addAndGet(primary.size.toLong())
+            val bytes = bytesSent.addAndGet(sentBytes.toLong())
             if (lastReportAt != 0L) {
-                Log.i(
-                    TAG,
+                trace(
                     "[AUDIO-TX] frames=$frames seq=$seqNum rtp=$rtp " +
                         "rate=%.1f frames/s, %.0f kB/s payload=%dB"
-                            .format(frames / elapsed, bytes / elapsed / 1024.0, frame.size),
+                            .format(frames / elapsed, bytes / elapsed / 1024.0, frameSize),
                 )
             }
             lastReportAt = now
         } else {
             framesSent.incrementAndGet()
-            bytesSent.addAndGet(primary.size.toLong())
-        }
-        synchronized(historyLock) {
-            history[seqNum and 0xFFFF] = HistoryEntry(primary, frame, rtp)
-            while (history.size > RETRANSMIT_HISTORY) {
-                history.remove(history.keys.first())
-            }
+            bytesSent.addAndGet(sentBytes.toLong())
         }
     }
 
-    private fun sendPrimary(primary: ByteArray) {
+    private fun sendPrimary(primary: ByteArray): Int {
         if (direct != null) {
             send(primary, remoteDataPort)
-            return
+            return primary.size
         }
         synchronized(redundancyLock) {
             redundancyWindow.addLast(primary)
             if (redundancyWindow.size > REDUNDANCY_DEPTH) redundancyWindow.removeFirst()
             redundancyWindow.forEach { send(it, remoteDataPort) }
+            return redundancyWindow.sumOf { it.size }
         }
     }
 
@@ -288,7 +301,7 @@ class ModernAudioStream internal constructor(
         val count = ((request[6].toInt() and 0xFF) shl 8) or (request[7].toInt() and 0xFF)
         for (offset in 0 until count) {
             val seqNum = (first + offset) and 0xFFFF
-            val original = synchronized(historyLock) { history[seqNum]?.datagram }
+            val original = synchronized(historyLock) { history[seqNum] }
             val response = if (original != null) {
                 // 0xd6 wrapper + the exact original datagram.
                 byteArrayOf(0x80.toByte(), 0xD6.toByte()) +
@@ -358,19 +371,21 @@ class ModernAudioStream internal constructor(
 
         /** ALAC frame length; the RTP timestamp step. */
         const val SAMPLES_PER_FRAME = 352L
-        internal const val MIRROR_AUDIO_LEAD_SAMPLES = 3748
         internal const val DIRECT_AUDIO_LEAD_SAMPLES = 88_200
     }
 }
 
 /** doubletake StreamAudio and audioRTPClock, starting one frame past RECORD's zero RTP time. */
-internal class MirrorAudioRtpClock(initialRtp: Int = ModernAudioStream.SAMPLES_PER_FRAME.toInt()) {
+internal class MirrorAudioRtpClock(
+    initialRtp: Int = ModernAudioStream.SAMPLES_PER_FRAME.toInt(),
+    private val samplesPerFrame: Int = ModernAudioStream.SAMPLES_PER_FRAME.toInt(),
+) {
     private var nextRtp = initialRtp
     private var lastSourcePosition: Long? = null
 
     fun next(sourcePosition: Long?): Int {
         val previous = lastSourcePosition
-        val frameSize = ModernAudioStream.SAMPLES_PER_FRAME
+        val frameSize = samplesPerFrame.toLong()
         val gap = if (sourcePosition != null && previous != null) {
             (sourcePosition - previous - frameSize).coerceAtLeast(0L).toInt()
         } else {

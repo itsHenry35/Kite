@@ -59,6 +59,7 @@ class RtspClient(
     var sendIdentityHeaders: Boolean = true
 
     private val lock = Mutex()
+    internal var trace: (String) -> Unit = { Log.i(TAG, it) }
     private var socket: Socket? = null
     private var rawInput: InputStream? = null
     private var rawOutput: BufferedOutputStream? = null
@@ -95,7 +96,7 @@ class RtspClient(
                 runCatching { s.close() }
                 throw e
             }
-            Log.i(TAG, "Connected to ${address.hostAddress}:$port from ${s.localAddress?.hostAddress}")
+            trace("Connected to ${address.hostAddress}:$port from ${s.localAddress?.hostAddress}")
         }
     }
 
@@ -109,7 +110,7 @@ class RtspClient(
             val output = rawOutput ?: error("Not connected")
             check(encrypted == null) { "Encryption already enabled" }
             encrypted = EncryptedStream(input, output, keys)
-            Log.i(TAG, "Control channel encryption enabled")
+            trace("Control channel encryption enabled")
         }
     }
 
@@ -155,7 +156,7 @@ class RtspClient(
                 cipher.write(payload)
             }
         } catch (e: Exception) {
-            Log.d(TAG, "write-only ${request.method} failed: ${e.message}")
+            trace("write-only ${request.method} failed: ${e.message}")
         } finally {
             lock.unlock()
         }
@@ -195,7 +196,7 @@ class RtspClient(
         } ?: return response // No credential available; let the caller see the 401/470.
 
         digestAuth = DigestAuth(DIGEST_USERNAME, password)
-        Log.d(TAG, "Answering Digest challenge on ${request.method} ${request.uri}")
+        trace("Answering Digest challenge on ${request.method} ${request.uri}")
         response = transmit(request)
         response.authChallenge()?.let {
             digestAuth = null
@@ -211,16 +212,10 @@ class RtspClient(
         cseq++
 
         val wire = withPreemptiveAuth(request).encode(cseq, defaultHeaders())
-        Log.i(
-            TAG,
+        trace(
             "[HTTP] -> ${request.method} ${request.uri} " +
                 "(body=${request.body?.size ?: 0} bytes, encrypted=${encrypted != null}, cseq=$cseq)",
         )
-        if (request.method == "SETUP") {
-            // Plaintext pre-encryption bytes, for byte-level diffing against
-            // a working session on the same receiver.
-            Log.i(TAG, "SETUP-PLAINTEXT=${wire.joinToString("") { "%02x".format(it) }}")
-        }
 
         val cipher = encrypted
         if (cipher != null) {
@@ -231,10 +226,9 @@ class RtspClient(
         }
 
         val response = readResponse()
-        Log.i(
-            TAG,
+        trace(
             "[READ] <- ${response.statusCode} ${response.reason} " +
-                "content-length=${response.body?.size ?: 0} cseq=${response["CSeq"]}",
+                "content-length=${response.body.size} cseq=${response["CSeq"]}",
         )
 
         // A mismatched CSeq means the stream desynced; nothing after this is trustworthy.
@@ -316,7 +310,7 @@ class RtspClient(
         rawInput = null
         rawOutput = null
         encrypted = null
-        Log.i(TAG, "Control connection closed")
+        trace("Control connection closed")
     }
 
     private companion object {
