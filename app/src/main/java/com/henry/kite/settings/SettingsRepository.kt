@@ -31,6 +31,7 @@ class SettingsRepository(private val context: Context) {
             frameRate = prefs[KEY_FRAME_RATE].toFrameRate(),
             bitRateMbps = prefs[KEY_BIT_RATE_MBPS] ?: MirrorSettings.BIT_RATE_AUTO,
             mutePhoneAudio = prefs[KEY_MUTE_PHONE_AUDIO] ?: false,
+            ignoreReceiverResolutionLimit = prefs[KEY_IGNORE_RECEIVER_RESOLUTION_LIMIT] ?: false,
         )
     }
 
@@ -51,6 +52,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMutePhoneAudio(value: Boolean) = edit { it[KEY_MUTE_PHONE_AUDIO] = value }
 
+    suspend fun setIgnoreReceiverResolutionLimit(value: Boolean) =
+        edit { it[KEY_IGNORE_RECEIVER_RESOLUTION_LIMIT] = value }
+
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.settingsDataStore.edit(block)
     }
@@ -64,5 +68,6 @@ class SettingsRepository(private val context: Context) {
         val KEY_FRAME_RATE = stringPreferencesKey("frameRate")
         val KEY_BIT_RATE_MBPS = intPreferencesKey("bitRateMbps")
         val KEY_MUTE_PHONE_AUDIO = booleanPreferencesKey("mutePhoneAudio")
+        val KEY_IGNORE_RECEIVER_RESOLUTION_LIMIT = booleanPreferencesKey("ignoreReceiverResolutionLimit")
     }
 }

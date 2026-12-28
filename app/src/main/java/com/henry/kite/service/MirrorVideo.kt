@@ -45,7 +45,15 @@ internal fun selectMirrorVideo(
     requested: VideoFormat,
     receiver: ReceiverVideoCapabilities,
     bitRateOverride: Int?,
+    ignoreReceiverResolutionLimit: Boolean = false,
 ): MirrorVideoCapture {
+    if (ignoreReceiverResolutionLimit) {
+        val requestedSize = VideoCanvas(requested.width, requested.height)
+        val avcSize = receiver.avc?.fit(requested.width, requested.height) ?: requestedSize
+        val useHevc = receiver.hevc != null && avcSize != requestedSize && supportsHevcScreen(requested)
+        return MirrorVideoCapture(requested, hevc = useHevc)
+    }
+
     fun fit(canvas: VideoCanvas?): VideoFormat {
         val size = canvas?.fit(requested.width, requested.height) ?: return requested
         return VideoFormat.forDisplay(

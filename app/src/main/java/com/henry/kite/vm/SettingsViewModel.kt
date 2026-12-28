@@ -34,6 +34,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setMutePhoneAudio(value: Boolean) = viewModelScope.launch { repository.setMutePhoneAudio(value) }
 
+    fun setIgnoreReceiverResolutionLimit(value: Boolean) = viewModelScope.launch {
+        repository.setIgnoreReceiverResolutionLimit(value)
+    }
+
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L
     }

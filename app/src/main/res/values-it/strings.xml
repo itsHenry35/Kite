@@ -96,4 +96,6 @@
     <string name="settings_mute_phone_audio">Silenzia il telefono durante la trasmissione</string>
     <string name="settings_mute_phone_audio_summary">Silenzia l’audio multimediale del telefono mentre lo invii a un ricevitore.</string>
     <string name="receiver_volume">Volume del ricevitore</string>
+    <string name="settings_ignore_receiver_resolution_limit">Ignora il limite di risoluzione del ricevitore</string>
+    <string name="settings_ignore_receiver_resolution_limit_summary">Usa la risoluzione selezionata. Alcuni ricevitori potrebbero non visualizzare l’immagine.</string>
 </resources>

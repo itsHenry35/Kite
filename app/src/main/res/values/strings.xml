@@ -110,4 +110,6 @@
     <string name="settings_mute_phone_audio">Mute phone during casts</string>
     <string name="settings_mute_phone_audio_summary">Silence phone media while sending audio to a receiver.</string>
     <string name="receiver_volume">Receiver volume</string>
+    <string name="settings_ignore_receiver_resolution_limit">Ignore receiver resolution limit</string>
+    <string name="settings_ignore_receiver_resolution_limit_summary">Use the selected resolution. Some receivers may be unable to display the video.</string>
 </resources>

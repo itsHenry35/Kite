@@ -19,6 +19,11 @@ class MirrorSettingsTest {
     }
 
     @Test
+    fun `receiver resolution limit applies by default`() {
+        assertFalse(MirrorSettings().ignoreReceiverResolutionLimit)
+    }
+
+    @Test
     fun `slider bounds match the encoder's accepted range`() {
         assertEquals(
             MirrorSettings.BIT_RATE_MIN_MBPS * 1_000_000,

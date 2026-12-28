@@ -188,6 +188,10 @@ class MirrorService : Service() {
                     frameRate = intent.qualityFrameRate(),
                     bitRateOverride = intent.bitRateOverride(),
                     videoOnly = videoOnly,
+                    ignoreReceiverResolutionLimit = intent.getBooleanExtra(
+                        EXTRA_IGNORE_RECEIVER_RESOLUTION_LIMIT,
+                        false,
+                    ),
                 )
             }
         }
@@ -405,6 +409,7 @@ class MirrorService : Service() {
         bitRateOverride: Int?,
         videoOnly: Boolean = false,
         skipVideo: Boolean = false,
+        ignoreReceiverResolutionLimit: Boolean = false,
     ) {
         val metrics = currentDisplayMetrics()
         val requestedFormat = VideoFormat.forDisplay(
@@ -467,7 +472,12 @@ class MirrorService : Service() {
                 passwordProvider = { MirrorController.requestPassword(receiver) },
                 videoEnabled = !skipVideo,
                 selectCanvas = { receiverVideo ->
-                    capture = selectMirrorVideo(requestedFormat, receiverVideo, bitRateOverride)
+                    capture = selectMirrorVideo(
+                        requestedFormat,
+                        receiverVideo,
+                        bitRateOverride,
+                        ignoreReceiverResolutionLimit,
+                    )
                     VideoCanvas(capture.format.width, capture.format.height)
                 },
             )
@@ -777,6 +787,7 @@ class MirrorService : Service() {
         private const val EXTRA_BIT_RATE = "bitRate"
         private const val EXTRA_AUDIO_ONLY = "audioOnly"
         private const val EXTRA_VIDEO_ONLY = "videoOnly"
+        private const val EXTRA_IGNORE_RECEIVER_RESOLUTION_LIMIT = "ignoreReceiverResolutionLimit"
 
         /**
          * @param maxLongEdge [VideoFormat.LONG_EDGE_UNLIMITED] keeps the native size.
@@ -795,6 +806,7 @@ class MirrorService : Service() {
             bitRate: Int = 0,
             audioOnly: Boolean = false,
             videoOnly: Boolean = false,
+            ignoreReceiverResolutionLimit: Boolean = false,
         ) {
             val intent = Intent(context, MirrorService::class.java).apply {
                 action = ACTION_START
@@ -806,6 +818,7 @@ class MirrorService : Service() {
                 putExtra(EXTRA_BIT_RATE, bitRate)
                 putExtra(EXTRA_AUDIO_ONLY, audioOnly)
                 putExtra(EXTRA_VIDEO_ONLY, videoOnly)
+                putExtra(EXTRA_IGNORE_RECEIVER_RESOLUTION_LIMIT, ignoreReceiverResolutionLimit)
             }
             context.startForegroundService(intent)
         }
