@@ -25,9 +25,11 @@ import androidx.compose.material.icons.outlined.WifiFind
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -49,7 +51,7 @@ import com.henry.kite.ui.components.StatusPanel
 import com.henry.kite.ui.components.receiverItems
 import com.henry.kite.vm.DiscoveryUiState
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DiscoveryScreen(
     uiState: DiscoveryUiState,
@@ -68,22 +70,29 @@ fun DiscoveryScreen(
 
     // The receiver of a running session sorts to the top: returning to the app
     // mid-cast, the thing the user is connected to is the first thing they see.
-    val activeReceiverId = sessionState.activeReceiver?.stableId
-    val orderedReceivers = remember(uiState.receivers, activeReceiverId) {
-        if (activeReceiverId == null) {
+    val sessionReceiver = sessionState.activeReceiver
+    val activeReceiver = remember(uiState.receivers, sessionReceiver) {
+        sessionReceiver?.let { current ->
+            uiState.receivers.firstOrNull {
+                it.address == current.address && (it.port == current.port || it.raopPort == current.port)
+            } ?: uiState.receivers.singleOrNull { it.stableId == current.stableId }
+        }
+    }
+    val orderedReceivers = remember(uiState.receivers, activeReceiver) {
+        if (activeReceiver == null) {
             uiState.receivers
         } else {
-            uiState.receivers.sortedByDescending { it.stableId == activeReceiverId }
+            uiState.receivers.sortedByDescending { it == activeReceiver }
         }
     }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
+            LargeFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.discovery_title)) },
                 actions = {
-                    IconButton(onClick = onOpenSettings) {
+                    IconButton(onClick = onOpenSettings, shapes = IconButtonDefaults.shapes()) {
                         Icon(
                             imageVector = Icons.Outlined.Settings,
                             contentDescription = stringResource(R.string.settings_open),
@@ -146,6 +155,7 @@ fun DiscoveryScreen(
                     enabled = !isBusy,
                     onSelect = onStartMirroring,
                     onLongPress = onReceiverLongPress,
+                    activeReceiver = activeReceiver,
                 )
 
                 if (uiState.receivers.isEmpty()) {
@@ -198,29 +208,28 @@ private fun EmptyState(isSearching: Boolean, error: String?) {
 }
 
 /** Only the stop button now; encoder options live in [SettingsScreen]. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SessionControls(sessionState: SessionState, onStopMirroring: () -> Unit) {
-    val isMirroring = sessionState is SessionState.Mirroring
+    val canStop = sessionState !is SessionState.Idle && sessionState !is SessionState.Failed
 
-    Column(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-    ) {
-        AnimatedVisibility(
-            visible = isMirroring,
-            enter = fadeIn() + expandVertically(
-                spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+    AnimatedVisibility(
+        visible = canStop,
+        enter = fadeIn() + expandVertically(
+            spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow,
             ),
-            exit = fadeOut() + shrinkVertically(),
+        ),
+        exit = fadeOut() + shrinkVertically(),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Button(
                 onClick = onStopMirroring,
+                shapes = ButtonDefaults.shapes(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
@@ -231,7 +240,6 @@ private fun SessionControls(sessionState: SessionState, onStopMirroring: () -> U
                     .height(56.dp),
             ) {
                 Icon(Icons.Outlined.StopCircle, contentDescription = null)
-                Spacer(Modifier.height(0.dp))
                 Text(
                     text = stringResource(R.string.action_stop),
                     style = MaterialTheme.typography.titleMedium,

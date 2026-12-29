@@ -98,4 +98,20 @@
     <string name="receiver_volume">수신기 음량</string>
     <string name="settings_ignore_receiver_resolution_limit">수신기의 해상도 제한 무시</string>
     <string name="settings_ignore_receiver_resolution_limit_summary">선택한 해상도를 사용합니다. 일부 수신기에서 영상이 표시되지 않을 수 있습니다.</string>
+    <string name="update_check">업데이트 확인</string>
+    <string name="update_checking">업데이트 확인 중…</string>
+    <string name="update_current">최신 버전의 Kite를 사용 중입니다.</string>
+    <string name="update_available">업데이트 있음</string>
+    <string name="update_version">GitHub에서 Kite %1$s을 다운로드할 수 있습니다.</string>
+    <string name="update_download">다운로드</string>
+    <string name="update_downloading">업데이트 다운로드 중…</string>
+    <string name="update_progress">%1$d%%</string>
+    <string name="update_ready">업데이트 다운로드 완료</string>
+    <string name="update_confirm_install">Android 설치 프로그램을 열어 Kite를 업데이트하세요.</string>
+    <string name="update_install">설치</string>
+    <string name="update_permission">Kite가 이 출처에서 앱을 설치하도록 허용한 후 돌아오세요.</string>
+    <string name="update_invalid_release">업데이트가 설치된 Kite 또는 GitHub에 게시된 버전과 일치하지 않습니다.</string>
+    <string name="update_check_failed">GitHub에서 업데이트를 확인할 수 없습니다.</string>
+    <string name="update_download_failed">업데이트를 다운로드할 수 없습니다.</string>
+    <string name="update_install_failed">Android 설치 프로그램을 열 수 없습니다.</string>
 </resources>

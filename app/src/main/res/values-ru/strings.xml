@@ -98,4 +98,20 @@
     <string name="receiver_volume">Громкость приёмника</string>
     <string name="settings_ignore_receiver_resolution_limit">Игнорировать ограничение разрешения приёмника</string>
     <string name="settings_ignore_receiver_resolution_limit_summary">Используется выбранное разрешение. Некоторые приёмники могут не отображать изображение.</string>
+    <string name="update_check">Проверить обновления</string>
+    <string name="update_checking">Проверка обновлений…</string>
+    <string name="update_current">Установлена актуальная версия Kite.</string>
+    <string name="update_available">Доступно обновление</string>
+    <string name="update_version">На GitHub доступна версия Kite %1$s.</string>
+    <string name="update_download">Скачать</string>
+    <string name="update_downloading">Загрузка обновления…</string>
+    <string name="update_progress">%1$d %%</string>
+    <string name="update_ready">Обновление скачано</string>
+    <string name="update_confirm_install">Откройте установщик Android, чтобы обновить Kite.</string>
+    <string name="update_install">Установить</string>
+    <string name="update_permission">Разрешите Kite устанавливать приложения из этого источника и вернитесь сюда.</string>
+    <string name="update_invalid_release">Обновление не соответствует установленной версии Kite или релизу на GitHub.</string>
+    <string name="update_check_failed">Не удалось проверить обновления на GitHub.</string>
+    <string name="update_download_failed">Не удалось скачать обновление.</string>
+    <string name="update_install_failed">Не удалось открыть установщик Android.</string>
 </resources>

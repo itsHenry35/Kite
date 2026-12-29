@@ -98,4 +98,20 @@
     <string name="receiver_volume">Volume del ricevitore</string>
     <string name="settings_ignore_receiver_resolution_limit">Ignora il limite di risoluzione del ricevitore</string>
     <string name="settings_ignore_receiver_resolution_limit_summary">Usa la risoluzione selezionata. Alcuni ricevitori potrebbero non visualizzare l’immagine.</string>
+    <string name="update_check">Controlla aggiornamenti</string>
+    <string name="update_checking">Ricerca aggiornamenti…</string>
+    <string name="update_current">Kite è aggiornato.</string>
+    <string name="update_available">Aggiornamento disponibile</string>
+    <string name="update_version">Kite %1$s è disponibile su GitHub.</string>
+    <string name="update_download">Scarica</string>
+    <string name="update_downloading">Download aggiornamento…</string>
+    <string name="update_progress">%1$d%%</string>
+    <string name="update_ready">Aggiornamento scaricato</string>
+    <string name="update_confirm_install">Apri il programma di installazione di Android per aggiornare Kite.</string>
+    <string name="update_install">Installa</string>
+    <string name="update_permission">Consenti a Kite di installare app da questa fonte, poi torna qui.</string>
+    <string name="update_invalid_release">L’aggiornamento non corrisponde alla versione di Kite installata o alla versione pubblicata su GitHub.</string>
+    <string name="update_check_failed">Impossibile controllare gli aggiornamenti su GitHub.</string>
+    <string name="update_download_failed">Impossibile scaricare l’aggiornamento.</string>
+    <string name="update_install_failed">Impossibile aprire il programma di installazione di Android.</string>
 </resources>
