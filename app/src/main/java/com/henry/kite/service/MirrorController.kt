@@ -6,18 +6,20 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 
 /**
  * Shared handle between the UI and [MirrorService].
  *
  * The session outlives any one Activity, so state lives here rather than in a
- * ViewModel. A process-wide object is enough because only one mirroring session
- * can exist at a time.
+ * ViewModel. One projection owns the picture session and any audio destinations.
  */
 object MirrorController {
 
     private val _state = MutableStateFlow<SessionState>(SessionState.Idle)
     val state: StateFlow<SessionState> = _state.asStateFlow()
+    private val multiroomState = MutableStateFlow<MultiroomAudio?>(null)
+    internal val multiroom = multiroomState.asStateFlow()
     private val _receiverVolume = MutableStateFlow<Float?>(null)
     val receiverVolume: StateFlow<Float?> = _receiverVolume.asStateFlow()
     internal var onReceiverVolume: ((Float) -> Unit)? = null
@@ -30,21 +32,25 @@ object MirrorController {
         onReceiverVolume?.invoke(db)
     }
 
-    /** Set by the ViewModel; the service calls it when a receiver wants its PIN. */
-    var onPinRequired: ((AirPlayReceiver) -> Unit)? = null
-
-    /** Set by the ViewModel; the service calls it when a receiver wants its password. */
-    var onPasswordRequired: ((AirPlayReceiver) -> Unit)? = null
+    private val _pinRequest = MutableStateFlow<AirPlayReceiver?>(null)
+    val pinRequest = _pinRequest.asStateFlow()
+    private val _passwordRequest = MutableStateFlow<AirPlayReceiver?>(null)
+    val passwordRequest = _passwordRequest.asStateFlow()
 
     /** Set by the service; mirrors every published state elsewhere, e.g. the QS tile. */
     var onPublish: ((SessionState) -> Unit)? = null
 
-    private var pendingPin: CompletableDeferred<String?>? = null
-    private var pendingPassword: CompletableDeferred<String?>? = null
+    @Volatile private var pendingPin: CompletableDeferred<String?>? = null
+
+    @Volatile private var pendingPassword: CompletableDeferred<String?>? = null
 
     internal fun publish(state: SessionState) {
         _state.value = state
         onPublish?.invoke(state)
+    }
+
+    internal fun publishMultiroom(audio: MultiroomAudio?) {
+        multiroomState.getAndUpdate { audio }?.close()
     }
 
     /**
@@ -54,8 +60,13 @@ object MirrorController {
     internal suspend fun requestPin(receiver: AirPlayReceiver): String? {
         val deferred = CompletableDeferred<String?>()
         pendingPin = deferred
-        onPinRequired?.invoke(receiver)
-        return deferred.await().also { pendingPin = null }
+        _pinRequest.value = receiver
+        return try {
+            deferred.await()
+        } finally {
+            _pinRequest.value = null
+            pendingPin = null
+        }
     }
 
     fun providePin(pin: String?) {
@@ -69,8 +80,13 @@ object MirrorController {
     internal suspend fun requestPassword(receiver: AirPlayReceiver): String? {
         val deferred = CompletableDeferred<String?>()
         pendingPassword = deferred
-        onPasswordRequired?.invoke(receiver)
-        return deferred.await().also { pendingPassword = null }
+        _passwordRequest.value = receiver
+        return try {
+            deferred.await()
+        } finally {
+            _passwordRequest.value = null
+            pendingPassword = null
+        }
     }
 
     fun providePassword(password: String?) {

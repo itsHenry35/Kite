@@ -128,4 +128,9 @@
     <string name="update_check_failed">Could not check GitHub for updates.</string>
     <string name="update_download_failed">Could not download the update.</string>
     <string name="update_install_failed">Could not open the Android installer.</string>
+    <string name="audio_outputs">Audio outputs</string>
+    <string name="multiroom_connecting">Connecting…</string>
+    <string name="multiroom_playing">Playing</string>
+    <string name="multiroom_failed">Could not play</string>
+    <string name="multiroom_no_receivers">No other audio receivers found.</string>
 </resources>

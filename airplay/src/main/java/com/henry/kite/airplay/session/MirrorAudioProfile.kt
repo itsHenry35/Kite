@@ -26,7 +26,11 @@ internal fun mirrorAudioCodec(info: PlistValue.Dict?, hasAacEld: () -> Boolean):
 internal enum class MirrorPlayout(val audioMs: Int, val videoMs: Int) {
     NORMAL(85, 75),
     WIFI(170, 100),
+    GROUPED_AUDIO(MULTIROOM_PLAYOUT_MS, NORMAL.videoMs),
     ;
 
     val audioSamples: Int get() = audioMs * 44_100 / 1_000
 }
+
+/** Realtime AirPlay 2's two-second lead, also applied to supplementary audio outputs. */
+const val MULTIROOM_PLAYOUT_MS = 2_000

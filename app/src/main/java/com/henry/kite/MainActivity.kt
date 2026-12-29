@@ -14,6 +14,8 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -36,36 +38,30 @@ import com.henry.kite.ui.components.PasswordDialog
 import com.henry.kite.ui.components.PinDialog
 import com.henry.kite.ui.theme.KiteTheme
 import com.henry.kite.vm.MirrorViewModel
+import com.henry.kite.vm.PendingCast
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MirrorViewModel by viewModels()
 
-    private var pendingAudioOnly = false
-    private var pendingVideoOnly = false
-
     private val projectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val receiver = viewModel.pendingReceiver
-        viewModel.pendingReceiver = null
-        val audioOnly = pendingAudioOnly
-        val videoOnly = pendingVideoOnly
-        pendingAudioOnly = false
-        pendingVideoOnly = false
+        val pending = viewModel.pendingCast
+        viewModel.pendingCast = null
         val data = result.data
-        if (result.resultCode != Activity.RESULT_OK || data == null || receiver == null) {
+        if (result.resultCode != Activity.RESULT_OK || data == null || pending == null) {
             return@registerForActivityResult
         }
         lifecycleScope.launch {
             startCast(
                 context = this@MainActivity,
-                receiver = receiver,
+                receiver = pending.receiver,
                 resultCode = result.resultCode,
                 resultData = data,
-                audioOnly = audioOnly,
-                videoOnly = videoOnly,
+                audioOnly = pending.audioOnly,
+                videoOnly = pending.videoOnly,
             )
         }
     }
@@ -121,7 +117,10 @@ class MainActivity : ComponentActivity() {
                         onDismissRequest = { audioOnlyTarget = null },
                         title = { Text(receiver.name) },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(
+                                modifier = Modifier.verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
                                 androidx.compose.material3.TextButton(
                                     onClick = {
                                         audioOnlyTarget = null
@@ -194,9 +193,7 @@ class MainActivity : ComponentActivity() {
         ) {
             return // A session is already running.
         }
-        viewModel.pendingReceiver = receiver
-        pendingAudioOnly = audioOnly
-        pendingVideoOnly = videoOnly
+        viewModel.pendingCast = PendingCast(receiver, audioOnly, videoOnly)
         val manager = getSystemService(MediaProjectionManager::class.java)
         projectionLauncher.launch(manager.createScreenCaptureIntent())
     }

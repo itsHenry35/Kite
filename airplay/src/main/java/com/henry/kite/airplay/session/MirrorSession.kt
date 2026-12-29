@@ -59,6 +59,7 @@ class MirrorSession(
     private val allowAudioFeedback: Boolean = true,
     private val hasAacEld: () -> Boolean = { false },
     wirelessNetwork: Boolean = false,
+    private val groupedAudio: Boolean = false,
 ) : Closeable {
 
     /** Asked for the PIN on screen. Returning null aborts pairing. */
@@ -129,7 +130,11 @@ class MirrorSession(
     private var activeFeatures: FeatureFlags = receiver.features
     private var activeSourceVersion: String? = receiver.sourceVersion
     private var receiverInfo: PlistValue.Dict? = null
-    private val playout = if (wirelessNetwork) MirrorPlayout.WIFI else MirrorPlayout.NORMAL
+    private val playout = when {
+        groupedAudio -> MirrorPlayout.GROUPED_AUDIO
+        wirelessNetwork -> MirrorPlayout.WIFI
+        else -> MirrorPlayout.NORMAL
+    }
     var audioCodec: MirrorAudioCodec = MirrorAudioCodec.ALAC
         private set
     val receiverVolume: ReceiverVolumeControl? get() = modernSetup?.volume ?: legacyHapVolume
@@ -252,6 +257,7 @@ class MirrorSession(
                     clock,
                     allowAudioFeedback,
                     receiverInfo,
+                    playout = if (groupedAudio) playout else MirrorPlayout.NORMAL,
                 )
                 val result = setup.setup(
                     credentials,

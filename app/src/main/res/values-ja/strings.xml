@@ -114,4 +114,9 @@
     <string name="update_check_failed">GitHub でアップデートを確認できませんでした。</string>
     <string name="update_download_failed">アップデートをダウンロードできませんでした。</string>
     <string name="update_install_failed">Android のインストーラを開けませんでした。</string>
+    <string name="audio_outputs">音声出力先</string>
+    <string name="multiroom_connecting">接続中…</string>
+    <string name="multiroom_playing">再生中</string>
+    <string name="multiroom_failed">再生できませんでした</string>
+    <string name="multiroom_no_receivers">ほかの音声受信機が見つかりません。</string>
 </resources>

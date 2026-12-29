@@ -114,4 +114,9 @@
     <string name="update_check_failed">Не удалось проверить обновления на GitHub.</string>
     <string name="update_download_failed">Не удалось скачать обновление.</string>
     <string name="update_install_failed">Не удалось открыть установщик Android.</string>
+    <string name="audio_outputs">Выходы звука</string>
+    <string name="multiroom_connecting">Подключение…</string>
+    <string name="multiroom_playing">Воспроизведение</string>
+    <string name="multiroom_failed">Не удалось воспроизвести</string>
+    <string name="multiroom_no_receivers">Другие аудиоприёмники не найдены.</string>
 </resources>

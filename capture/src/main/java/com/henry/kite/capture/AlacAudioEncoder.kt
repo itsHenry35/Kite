@@ -28,7 +28,8 @@ import android.media.AudioFormat as AndroidAudioFormat
  * grant as the screen capture. Reading is synchronous: ALAC encodes in tens of
  * microseconds per frame, well within the 8 ms a 352-sample frame allows.
  */
-class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSource {
+class AlacAudioEncoder(private val projection: MediaProjection, private val retainPcm: () -> Boolean = { false }) :
+    AudioFrameSource {
 
     private val encoder = AlacEncoder()
     private var record: AudioRecord? = null
@@ -102,6 +103,7 @@ class AlacAudioEncoder(private val projection: MediaProjection) : AudioFrameSour
                         false,
                         capturedAt,
                         samplesSubmitted,
+                        pcm = if (retainPcm()) pcm.copyOf() else null,
                     )
                     if (trySend(packet).isClosed) break
                     samplesSubmitted += FRAME_SAMPLES

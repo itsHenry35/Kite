@@ -24,6 +24,23 @@ import org.junit.Test
  * accepts; these assertions pin the wire shape.
  */
 class SetupRequestsTest {
+    @Test
+    fun `grouped HAP audio advertises the same lead as direct audio`() {
+        val lead = MirrorPlayout.GROUPED_AUDIO.audioSamples
+        val request = ModernSetupRequests.hapAudioSetup(
+            streamConnectionId = 1L,
+            shk = ByteArray(32),
+            controlPort = 7001,
+            uri = "rtsp://receiver/1",
+            latencySamples = lead,
+        )
+        val stream = BinaryPlistReader.read(checkNotNull(request.body)).asDict()
+            ?.get("streams").asArray()?.single().asDict()
+
+        assertEquals(ModernAudioStream.DIRECT_AUDIO_LEAD_SAMPLES, lead)
+        assertEquals(lead, stream?.get("latencyMax").asInt())
+        assertEquals(MirrorPlayout.NORMAL.videoMs, MirrorPlayout.GROUPED_AUDIO.videoMs)
+    }
 
     @Before
     fun pinOsVersion() {

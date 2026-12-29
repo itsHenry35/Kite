@@ -163,8 +163,8 @@ class AirPlay2Session(
         return response
     }
 
-    private fun tryBindPtp(): DirectPtpClock? = try {
-        DirectPtpClock.bind(receiver.address).also { it.start() }
+    private fun tryBindPtp(): DirectPtpClock.Peer? = try {
+        DirectPtpClock.acquire(receiver.address)
     } catch (e: SocketException) {
         Log.i(TAG, "Direct audio PTP ports unavailable; using NTP", e)
         null
@@ -253,7 +253,7 @@ class AirPlay2Session(
     private class Connection(val client: RtspClient) : Closeable {
         var uri: String? = null
         var session: String? = null
-        var ptp: DirectPtpClock? = null
+        var ptp: DirectPtpClock.Peer? = null
         var ntp: TimingServer? = null
         var events: EventChannel? = null
         var data: DatagramSocket? = null
@@ -303,7 +303,7 @@ private fun RtspResponse.requireSuccess(operation: String): RtspResponse {
 private fun RtspResponse.plist(): PlistValue.Dict = runCatching { BinaryPlistReader.read(body).asDict() }.getOrNull()
     ?: throw RtspException("Expected a binary plist dictionary from the receiver")
 
-private fun DirectPtpClock.peerInfo(address: String): PlistValue.Dict = plistDict {
+private fun DirectPtpClock.Peer.peerInfo(address: String): PlistValue.Dict = plistDict {
     "ID" to groupId
     "DeviceType" to 0
     "ClockID" to clockId

@@ -126,4 +126,9 @@
     <string name="update_check_failed">无法从 GitHub 检查更新。</string>
     <string name="update_download_failed">无法下载更新。</string>
     <string name="update_install_failed">无法打开 Android 安装器。</string>
+    <string name="audio_outputs">音频输出</string>
+    <string name="multiroom_connecting">正在连接…</string>
+    <string name="multiroom_playing">正在播放</string>
+    <string name="multiroom_failed">无法播放</string>
+    <string name="multiroom_no_receivers">未找到其他音频接收器。</string>
 </resources>

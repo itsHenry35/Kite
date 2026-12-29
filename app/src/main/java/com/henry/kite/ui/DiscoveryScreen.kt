@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,10 +44,13 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.henry.kite.R
 import com.henry.kite.airplay.discovery.AirPlayReceiver
 import com.henry.kite.airplay.session.SessionState
 import com.henry.kite.airplay.session.activeReceiver
+import com.henry.kite.service.MirrorController
+import com.henry.kite.ui.components.MultiroomPanel
 import com.henry.kite.ui.components.StatusPanel
 import com.henry.kite.ui.components.receiverItems
 import com.henry.kite.vm.DiscoveryUiState
@@ -64,6 +68,7 @@ fun DiscoveryScreen(
 ) {
     val appBarState = rememberTopAppBarState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(appBarState)
+    val multiroom by MirrorController.multiroom.collectAsStateWithLifecycle()
 
     // Any non-idle, non-failed state means a session is mid-flight.
     val isBusy = sessionState !is SessionState.Idle && sessionState !is SessionState.Failed
@@ -134,7 +139,9 @@ fun DiscoveryScreen(
                         exit = fadeOut() + shrinkVertically(),
                     ) {
                         Column {
-                            StatusPanel(sessionState)
+                            StatusPanel(sessionState) {
+                                multiroom?.let { group -> MultiroomPanel(group, orderedReceivers) }
+                            }
                             Spacer(Modifier.height(12.dp))
                         }
                     }

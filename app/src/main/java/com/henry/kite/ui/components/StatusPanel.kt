@@ -46,7 +46,7 @@ import com.henry.kite.service.MirrorController
 
 /** Motion follows the connection phase while the live metrics update in place. */
 @Composable
-fun StatusPanel(state: SessionState, modifier: Modifier = Modifier) {
+fun StatusPanel(state: SessionState, modifier: Modifier = Modifier, audioOutputs: @Composable () -> Unit = {}) {
     val isError = state is SessionState.Failed
 
     Surface(
@@ -73,7 +73,10 @@ fun StatusPanel(state: SessionState, modifier: Modifier = Modifier) {
                 Spacer(Modifier.size(16.dp))
                 StatusText(state, Modifier.weight(1f))
             }
-            if (state is SessionState.Mirroring || state is SessionState.StreamingAudio) ReceiverVolumeSlider()
+            if (state is SessionState.Mirroring || state is SessionState.StreamingAudio) {
+                ReceiverVolumeSlider()
+                audioOutputs()
+            }
         }
     }
 }

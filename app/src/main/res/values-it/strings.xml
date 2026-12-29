@@ -114,4 +114,9 @@
     <string name="update_check_failed">Impossibile controllare gli aggiornamenti su GitHub.</string>
     <string name="update_download_failed">Impossibile scaricare l’aggiornamento.</string>
     <string name="update_install_failed">Impossibile aprire il programma di installazione di Android.</string>
+    <string name="audio_outputs">Uscite audio</string>
+    <string name="multiroom_connecting">Connessione…</string>
+    <string name="multiroom_playing">In riproduzione</string>
+    <string name="multiroom_failed">Riproduzione non riuscita</string>
+    <string name="multiroom_no_receivers">Nessun altro ricevitore audio trovato.</string>
 </resources>
