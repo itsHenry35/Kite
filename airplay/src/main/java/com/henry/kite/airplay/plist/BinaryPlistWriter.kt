@@ -106,24 +106,33 @@ object BinaryPlistWriter {
                 node.valueRefs.forEach { writeBigEndian(out, it.toLong(), refSize) }
             }
 
-            is Node.Leaf -> when (val value = node.value) {
-                is PlistValue.Bool -> out.write(if (value.value) 0x09 else 0x08)
+            is Node.Leaf -> encodeLeaf(node.value, out)
+        }
+    }
 
-                is PlistValue.Integer -> encodeInteger(value.value, out)
+    private fun encodeLeaf(value: PlistValue, out: ByteArrayOutputStream) {
+        when (value) {
+            is PlistValue.Bool -> out.write(if (value.value) 0x09 else 0x08)
 
-                is PlistValue.Real -> {
-                    out.write(0x23) // real, 2^3 = 8 bytes
-                    writeBigEndian(out, java.lang.Double.doubleToRawLongBits(value.value), 8)
-                }
+            is PlistValue.Integer -> encodeInteger(value.value, out)
 
-                is PlistValue.Data -> {
-                    writeMarkerAndCount(MARKER_DATA, value.value.size, out)
-                    out.write(value.value)
-                }
-
-                // Containers and strings never reach here; assign() converts them.
-                else -> error("Unexpected leaf: $value")
+            is PlistValue.Real -> {
+                out.write(0x23) // real, 2^3 = 8 bytes
+                writeBigEndian(out, java.lang.Double.doubleToRawLongBits(value.value), 8)
             }
+
+            is PlistValue.Date -> {
+                out.write(0x33)
+                writeBigEndian(out, value.secondsSince2001.toRawBits(), 8)
+            }
+
+            is PlistValue.Data -> {
+                writeMarkerAndCount(MARKER_DATA, value.value.size, out)
+                out.write(value.value)
+            }
+
+            // Containers and strings never reach here; assign() converts them.
+            else -> error("Unexpected leaf: $value")
         }
     }
 

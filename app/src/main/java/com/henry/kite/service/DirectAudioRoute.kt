@@ -6,6 +6,10 @@ import java.io.IOException
 
 internal enum class DirectAudioRoute { AIRPLAY2, RAOP }
 
+/** An AirPlay 2 speaker can advertise an AirPlay service without any screen mirroring capability. */
+internal val AirPlayReceiver.castsAudioOnly: Boolean
+    get() = !supportsMirroring && directAudioRoutes().isNotEmpty()
+
 internal fun AirPlayReceiver.directAudioRoutes(): List<DirectAudioRoute> = buildList {
     // doubletake SupportsAirPlay2Audio, plus Kite's existing audio-only speaker profiles.
     val hasAirPlay2Endpoint = features.supportsUnifiedMediaControl &&

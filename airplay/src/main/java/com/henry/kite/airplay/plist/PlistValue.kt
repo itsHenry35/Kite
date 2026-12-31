@@ -2,7 +2,7 @@ package com.henry.kite.airplay.plist
 
 /**
  * The subset of the plist type system that AirPlay RTSP bodies actually use.
- * No dates, no UIDs, no sets.
+ * Includes dates for MediaRemote timestamps.
  */
 sealed interface PlistValue {
     data class Dict(val entries: Map<String, PlistValue>) : PlistValue {
@@ -16,6 +16,9 @@ sealed interface PlistValue {
     data class Integer(val value: Long) : PlistValue
 
     data class Real(val value: Double) : PlistValue
+
+    /** Seconds since 2001-01-01T00:00:00Z. */
+    data class Date(val secondsSince2001: Double) : PlistValue
 
     data class Bool(val value: Boolean) : PlistValue
 

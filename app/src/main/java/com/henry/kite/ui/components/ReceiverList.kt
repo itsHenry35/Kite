@@ -3,6 +3,7 @@ package com.henry.kite.ui.components
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import com.henry.kite.airplay.discovery.AirPlayReceiver
+import com.henry.kite.service.castsAudioOnly
 
 /**
  * The receiver rows, rendered identically wherever a receiver list appears: the
@@ -12,8 +13,7 @@ import com.henry.kite.airplay.discovery.AirPlayReceiver
  * @param pairedIds stableIds with stored credentials; drives the "paired" badge.
  * @param enabled false while a session is mid-flight — every row turns inert.
  * @param onSelect tap action.
- * @param onLongPress long-press action; only receivers that also advertise an
- *   audio-only service get it (they are the ones with casting-mode choices).
+ * @param onOptions cast mode picker for mirroring receivers with an audio service.
  * @param showAvatar false in the Quick Settings picker, where the rows stay
  *   compact without the leading avatar.
  */
@@ -22,7 +22,7 @@ fun LazyListScope.receiverItems(
     pairedIds: Set<String>,
     enabled: Boolean,
     onSelect: (AirPlayReceiver) -> Unit,
-    onLongPress: ((AirPlayReceiver) -> Unit)? = null,
+    onOptions: ((AirPlayReceiver) -> Unit)? = null,
     showAvatar: Boolean = true,
     activeReceiver: AirPlayReceiver? = null,
 ) {
@@ -33,22 +33,13 @@ fun LazyListScope.receiverItems(
         // endpoint, which is unique.
         key = { "${it.address.hostAddress}:${it.port}" },
     ) { receiver ->
+        val options = onOptions?.takeIf { enabled && receiver.hasAudioOnlyService && receiver.supportsMirroring }
         ReceiverCard(
             receiver = receiver,
             isPaired = receiver.stableId in pairedIds,
-            // Mirroring-incapable receivers stay visible but inert, so the user
-            // can tell they were found rather than missed. Audio-only devices
-            // are tappable — they start an audio session instead.
-            enabled = enabled && (receiver.supportsMirroring || receiver.isAudioOnly),
+            enabled = enabled && (receiver.supportsMirroring || receiver.castsAudioOnly),
             onClick = { onSelect(receiver) },
-            onLongClick = if (onLongPress != null &&
-                receiver.hasAudioOnlyService &&
-                !receiver.isAudioOnly
-            ) {
-                { onLongPress(receiver) }
-            } else {
-                null
-            },
+            onOptions = options?.let { open -> { open(receiver) } },
             showAvatar = showAvatar,
             isActive = receiver == activeReceiver,
         )

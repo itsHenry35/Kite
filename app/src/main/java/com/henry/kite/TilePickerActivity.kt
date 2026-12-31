@@ -16,11 +16,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +27,9 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,6 +38,8 @@ import com.henry.kite.airplay.discovery.AirPlayReceiver
 import com.henry.kite.airplay.session.SessionState
 import com.henry.kite.service.MirrorController
 import com.henry.kite.service.startCast
+import com.henry.kite.ui.components.KiteDialog
+import com.henry.kite.ui.components.KiteTextButton
 import com.henry.kite.ui.components.receiverItems
 import com.henry.kite.ui.theme.KiteTheme
 import kotlinx.coroutines.launch
@@ -144,12 +148,12 @@ class TilePickerActivity : ComponentActivity() {
             else -> Unit
         }
 
-        AlertDialog(
+        KiteDialog(
             onDismissRequest = { finish() },
             title = { Text(stringResource(R.string.discovery_title)) },
             text = { PickerContent(receivers, pairedIds, session) },
             confirmButton = {
-                TextButton(onClick = { finish() }) {
+                KiteTextButton(onClick = { finish() }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             },
@@ -184,12 +188,17 @@ class TilePickerActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     private fun BusyRow(text: String) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            LoadingIndicator(modifier = Modifier.size(24.dp))
             Spacer(Modifier.size(16.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }

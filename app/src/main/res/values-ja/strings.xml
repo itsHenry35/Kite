@@ -116,7 +116,26 @@
     <string name="update_install_failed">Android のインストーラを開けませんでした。</string>
     <string name="audio_outputs">音声出力先</string>
     <string name="multiroom_connecting">接続中…</string>
-    <string name="multiroom_playing">再生中</string>
+    <string name="multiroom_connected">接続済み</string>
+    <string name="multiroom_group_volume">全体の音量</string>
+    <string name="multiroom_mute">出力をミュート</string>
+    <string name="multiroom_unmute">ミュートを解除</string>
+    <string name="multiroom_screen_only">画面のみ</string>
+    <string name="action_close">閉じる</string>
     <string name="multiroom_failed">再生できませんでした</string>
     <string name="multiroom_no_receivers">ほかの音声受信機が見つかりません。</string>
+    <string name="settings_now_playing_access">再生中の情報へのアクセス</string>
+    <string name="settings_now_playing_access_summary">キャスト中に再生中のアプリの情報取得と操作を許可します。</string>
+    <string name="settings_cast_artwork">アルバムアートを共有</string>
+    <string name="settings_cast_artwork_summary">HomePod の光の演出などに使うアートを受信機に送信します。</string>
+    <string name="cast_media_previous">前の曲</string>
+    <string name="cast_media_next">次の曲</string>
+    <string name="cast_media_play">再生</string>
+    <string name="cast_media_pause">一時停止</string>
+    <string name="cast_media_position">再生位置</string>
+    <string name="settings_access_granted">許可済み</string>
+    <string name="settings_access_denied">未許可</string>
+    <string name="receiver_cast_options">キャストのオプション</string>
+    <string name="receiver_volume_unknown">音量情報なし</string>
+    <string name="error_airplay_approval_timeout">AirPlay の確認がタイムアウトしました。</string>
 </resources>

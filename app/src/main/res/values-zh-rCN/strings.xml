@@ -128,7 +128,26 @@
     <string name="update_install_failed">无法打开 Android 安装器。</string>
     <string name="audio_outputs">音频输出</string>
     <string name="multiroom_connecting">正在连接…</string>
-    <string name="multiroom_playing">正在播放</string>
+    <string name="multiroom_connected">已连接</string>
+    <string name="multiroom_group_volume">总音量</string>
+    <string name="multiroom_mute">静音此设备</string>
+    <string name="multiroom_unmute">取消此设备静音</string>
+    <string name="multiroom_screen_only">仅画面</string>
+    <string name="action_close">关闭</string>
     <string name="multiroom_failed">无法播放</string>
     <string name="multiroom_no_receivers">未找到其他音频接收器。</string>
+    <string name="settings_now_playing_access">正在播放权限</string>
+    <string name="settings_now_playing_access_summary">允许 Kite 在投送时读取和控制当前播放器。</string>
+    <string name="settings_cast_artwork">共享专辑封面</string>
+    <string name="settings_cast_artwork_summary">将封面发送给接收器，支持的 HomePod 可用它显示声音光晕。</string>
+    <string name="cast_media_previous">上一首</string>
+    <string name="cast_media_next">下一首</string>
+    <string name="cast_media_play">播放</string>
+    <string name="cast_media_pause">暂停</string>
+    <string name="cast_media_position">播放进度</string>
+    <string name="settings_access_granted">已授权</string>
+    <string name="settings_access_denied">未授权</string>
+    <string name="receiver_cast_options">投放方式</string>
+    <string name="receiver_volume_unknown">音量未同步</string>
+    <string name="error_airplay_approval_timeout">等待 AirPlay 确认超时。</string>
 </resources>

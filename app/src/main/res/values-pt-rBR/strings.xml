@@ -116,7 +116,26 @@
     <string name="update_install_failed">Não foi possível abrir o instalador do Android.</string>
     <string name="audio_outputs">Saídas de áudio</string>
     <string name="multiroom_connecting">Conectando…</string>
-    <string name="multiroom_playing">Reproduzindo</string>
+    <string name="multiroom_connected">Conectado</string>
+    <string name="multiroom_group_volume">Volume geral</string>
+    <string name="multiroom_mute">Silenciar saída</string>
+    <string name="multiroom_unmute">Reativar som</string>
+    <string name="multiroom_screen_only">Apenas tela</string>
+    <string name="action_close">Fechar</string>
     <string name="multiroom_failed">Não foi possível reproduzir</string>
     <string name="multiroom_no_receivers">Nenhum outro receptor de áudio encontrado.</string>
+    <string name="settings_now_playing_access">Acesso à reprodução</string>
+    <string name="settings_now_playing_access_summary">Permite que o Kite leia e controle o player ativo durante a transmissão.</string>
+    <string name="settings_cast_artwork">Compartilhar capa do álbum</string>
+    <string name="settings_cast_artwork_summary">Envia a capa aos receptores, inclusive para o efeito de luz no HomePod.</string>
+    <string name="cast_media_previous">Faixa anterior</string>
+    <string name="cast_media_next">Próxima faixa</string>
+    <string name="cast_media_play">Reproduzir</string>
+    <string name="cast_media_pause">Pausar</string>
+    <string name="cast_media_position">Posição de reprodução</string>
+    <string name="settings_access_granted">Permitido</string>
+    <string name="settings_access_denied">Não permitido</string>
+    <string name="receiver_cast_options">Opções de transmissão</string>
+    <string name="receiver_volume_unknown">Volume não informado</string>
+    <string name="error_airplay_approval_timeout">O tempo para confirmar o AirPlay acabou.</string>
 </resources>

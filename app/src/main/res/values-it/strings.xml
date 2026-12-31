@@ -116,7 +116,26 @@
     <string name="update_install_failed">Impossibile aprire il programma di installazione di Android.</string>
     <string name="audio_outputs">Uscite audio</string>
     <string name="multiroom_connecting">Connessione…</string>
-    <string name="multiroom_playing">In riproduzione</string>
+    <string name="multiroom_connected">Connesso</string>
+    <string name="multiroom_group_volume">Volume generale</string>
+    <string name="multiroom_mute">Disattiva audio</string>
+    <string name="multiroom_unmute">Riattiva audio</string>
+    <string name="multiroom_screen_only">Solo schermo</string>
+    <string name="action_close">Chiudi</string>
     <string name="multiroom_failed">Riproduzione non riuscita</string>
     <string name="multiroom_no_receivers">Nessun altro ricevitore audio trovato.</string>
+    <string name="settings_now_playing_access">Accesso alla riproduzione</string>
+    <string name="settings_now_playing_access_summary">Consenti a Kite di leggere e controllare il lettore attivo durante la trasmissione.</string>
+    <string name="settings_cast_artwork">Condividi copertina</string>
+    <string name="settings_cast_artwork_summary">Invia la copertina ai ricevitori, anche per il bagliore su HomePod.</string>
+    <string name="cast_media_previous">Brano precedente</string>
+    <string name="cast_media_next">Brano successivo</string>
+    <string name="cast_media_play">Riproduci</string>
+    <string name="cast_media_pause">Pausa</string>
+    <string name="cast_media_position">Posizione di riproduzione</string>
+    <string name="settings_access_granted">Consentito</string>
+    <string name="settings_access_denied">Non consentito</string>
+    <string name="receiver_cast_options">Opzioni di trasmissione</string>
+    <string name="receiver_volume_unknown">Volume non comunicato</string>
+    <string name="error_airplay_approval_timeout">Tempo scaduto per la conferma AirPlay.</string>
 </resources>

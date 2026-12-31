@@ -70,6 +70,7 @@ class RtspClient(
     private var digestAuth: DigestAuth? = null
     private var digestChallenge: String? = null
     private var digestRequestCount = 0
+    internal var dacpIdentity: com.henry.kite.airplay.session.DacpIdentity? = null
 
     /** Local address the socket bound to; the receiver needs it for the data channels. */
     val localAddress: InetAddress?
@@ -292,8 +293,8 @@ class RtspClient(
         return linkedMapOf(
             "User-Agent" to USER_AGENT,
             "Client-Instance" to sessionId,
-            "DACP-ID" to sessionId,
-            "Active-Remote" to activeRemote,
+            "DACP-ID" to (dacpIdentity?.id ?: sessionId),
+            "Active-Remote" to (dacpIdentity?.token ?: activeRemote),
             "X-Apple-Client-Name" to clientName,
             "X-Apple-Client-ID" to sessionId,
         )

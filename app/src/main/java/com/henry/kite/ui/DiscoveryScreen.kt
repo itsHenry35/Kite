@@ -1,22 +1,26 @@
 package com.henry.kite.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
@@ -27,11 +31,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
@@ -41,8 +44,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.henry.kite.R
@@ -50,6 +58,7 @@ import com.henry.kite.airplay.discovery.AirPlayReceiver
 import com.henry.kite.airplay.session.SessionState
 import com.henry.kite.airplay.session.activeReceiver
 import com.henry.kite.service.MirrorController
+import com.henry.kite.ui.components.KiteIconButton
 import com.henry.kite.ui.components.MultiroomPanel
 import com.henry.kite.ui.components.StatusPanel
 import com.henry.kite.ui.components.receiverItems
@@ -61,13 +70,11 @@ fun DiscoveryScreen(
     uiState: DiscoveryUiState,
     sessionState: SessionState,
     onStartMirroring: (AirPlayReceiver) -> Unit,
-    /** Long-press on a receiver opens its action menu (mirror / audio only). */
-    onReceiverLongPress: (AirPlayReceiver) -> Unit,
+    onReceiverOptions: (AirPlayReceiver) -> Unit,
     onStopMirroring: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    val appBarState = rememberTopAppBarState()
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(appBarState)
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val multiroom by MirrorController.multiroom.collectAsStateWithLifecycle()
 
     // Any non-idle, non-failed state means a session is mid-flight.
@@ -93,30 +100,33 @@ fun DiscoveryScreen(
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.discovery_title)) },
+            LargeTopAppBar(
+                title = {
+                    Text(
+                        stringResource(R.string.discovery_title),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 actions = {
-                    IconButton(onClick = onOpenSettings, shapes = IconButtonDefaults.shapes()) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = stringResource(R.string.settings_open),
-                        )
-                    }
+                    KiteIconButton(Icons.Outlined.Settings, stringResource(R.string.settings_open), onOpenSettings)
                 },
                 scrollBehavior = scrollBehavior,
             )
         },
         bottomBar = {
-            SessionControls(
-                sessionState = sessionState,
-                onStopMirroring = onStopMirroring,
-            )
+            if (isBusy) StopCastBar(onStopMirroring)
         },
     ) { padding ->
-        // Same M3 center-aligned pattern as the settings screen: capped and
-        // centered on medium+ windows, untouched on phones.
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val direction = LocalLayoutDirection.current
+        Box(
+            Modifier.fillMaxSize()
+                .padding(start = padding.calculateStartPadding(direction), end = padding.calculateEndPadding(direction))
+                .consumeWindowInsets(padding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
             LazyColumn(
                 contentPadding = PaddingValues(
                     start = 20.dp,
@@ -127,27 +137,24 @@ fun DiscoveryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
             ) {
-                item {
-                    AnimatedVisibility(
-                        visible = sessionState !is SessionState.Idle,
-                        enter = fadeIn() + expandVertically(
-                            spring(
-                                dampingRatio = Spring.DampingRatioLowBouncy,
-                                stiffness = Spring.StiffnessMediumLow,
-                            ),
-                        ),
-                        exit = fadeOut() + shrinkVertically(),
-                    ) {
-                        Column {
-                            StatusPanel(sessionState) {
-                                multiroom?.let { group -> MultiroomPanel(group, orderedReceivers) }
+                if (sessionState !is SessionState.Idle) {
+                    item(key = "session") {
+                        StatusPanel(
+                            state = sessionState,
+                            modifier = Modifier.padding(bottom = 12.dp),
+                        ) {
+                            multiroom?.let { group ->
+                                MultiroomPanel(
+                                    group = group,
+                                    available = orderedReceivers,
+                                    isMirroring = sessionState is SessionState.Mirroring,
+                                )
                             }
-                            Spacer(Modifier.height(12.dp))
                         }
                     }
                 }
 
-                item {
+                item(key = "receiver-description") {
                     Text(
                         text = stringResource(R.string.discovery_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
@@ -161,12 +168,12 @@ fun DiscoveryScreen(
                     pairedIds = uiState.pairedIds,
                     enabled = !isBusy,
                     onSelect = onStartMirroring,
-                    onLongPress = onReceiverLongPress,
+                    onOptions = onReceiverOptions,
                     activeReceiver = activeReceiver,
                 )
 
                 if (uiState.receivers.isEmpty()) {
-                    item {
+                    item(key = "empty") {
                         EmptyState(
                             isSearching = uiState.isSearching,
                             error = uiState.discoveryError,
@@ -200,8 +207,9 @@ private fun EmptyState(isSearching: Boolean, error: String?) {
                 else -> stringResource(R.string.discovery_empty_title)
             },
             style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (error == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
             textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
         if (!isSearching || error != null) {
             Text(
@@ -214,43 +222,38 @@ private fun EmptyState(isSearching: Boolean, error: String?) {
     }
 }
 
-/** Only the stop button now; encoder options live in [SettingsScreen]. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SessionControls(sessionState: SessionState, onStopMirroring: () -> Unit) {
-    val canStop = sessionState !is SessionState.Idle && sessionState !is SessionState.Failed
-
-    AnimatedVisibility(
-        visible = canStop,
-        enter = fadeIn() + expandVertically(
-            spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMediumLow,
-            ),
-        ),
-        exit = fadeOut() + shrinkVertically(),
-    ) {
+private fun StopCastBar(onStopMirroring: () -> Unit) {
+    val buttonHeight = ButtonDefaults.MediumContainerHeight
+    Surface(color = MaterialTheme.colorScheme.surface) {
         Box(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+            modifier = Modifier.fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                )
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
             Button(
                 onClick = onStopMirroring,
-                shapes = ButtonDefaults.shapes(),
+                shapes = ButtonDefaults.shapesFor(buttonHeight),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                 ),
-                modifier = Modifier
-                    .widthIn(max = 640.dp)
-                    .fillMaxWidth()
-                    .height(56.dp),
+                contentPadding = ButtonDefaults.contentPaddingFor(buttonHeight, hasStartIcon = true),
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().heightIn(min = buttonHeight),
             ) {
-                Icon(Icons.Outlined.StopCircle, contentDescription = null)
+                Icon(
+                    imageVector = Icons.Outlined.StopCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(ButtonDefaults.iconSizeFor(buttonHeight)),
+                )
+                Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(buttonHeight)))
                 Text(
                     text = stringResource(R.string.action_stop),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(start = 8.dp),
+                    style = ButtonDefaults.textStyleFor(buttonHeight),
                 )
             }
         }

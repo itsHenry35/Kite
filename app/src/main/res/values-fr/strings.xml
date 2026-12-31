@@ -116,7 +116,26 @@
     <string name="update_install_failed">Impossible d’ouvrir le programme d’installation Android.</string>
     <string name="audio_outputs">Sorties audio</string>
     <string name="multiroom_connecting">Connexion…</string>
-    <string name="multiroom_playing">Lecture en cours</string>
+    <string name="multiroom_connected">Connecté</string>
+    <string name="multiroom_group_volume">Volume général</string>
+    <string name="multiroom_mute">Couper le son</string>
+    <string name="multiroom_unmute">Rétablir le son</string>
+    <string name="multiroom_screen_only">Écran uniquement</string>
+    <string name="action_close">Fermer</string>
     <string name="multiroom_failed">Lecture impossible</string>
     <string name="multiroom_no_receivers">Aucun autre récepteur audio trouvé.</string>
+    <string name="settings_now_playing_access">Accès à la lecture en cours</string>
+    <string name="settings_now_playing_access_summary">Autoriser Kite à lire et contrôler le lecteur actif pendant la diffusion.</string>
+    <string name="settings_cast_artwork">Partager la pochette</string>
+    <string name="settings_cast_artwork_summary">Envoyer la pochette aux récepteurs, notamment pour le halo du HomePod.</string>
+    <string name="cast_media_previous">Piste précédente</string>
+    <string name="cast_media_next">Piste suivante</string>
+    <string name="cast_media_play">Lire</string>
+    <string name="cast_media_pause">Mettre en pause</string>
+    <string name="cast_media_position">Position de lecture</string>
+    <string name="settings_access_granted">Autorisé</string>
+    <string name="settings_access_denied">Non autorisé</string>
+    <string name="receiver_cast_options">Options de diffusion</string>
+    <string name="receiver_volume_unknown">Volume non communiqué</string>
+    <string name="error_airplay_approval_timeout">Le délai de confirmation AirPlay est dépassé.</string>
 </resources>

@@ -3,13 +3,14 @@ package com.henry.kite.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -32,26 +33,23 @@ import com.henry.kite.R
  * The receiver has already put its code on screen by the time this appears, since
  * pair-setup M1/M2 runs before the prompt. Dismissing cancels the handshake.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PinDialog(receiverName: String, onSubmit: (String) -> Unit, onDismiss: () -> Unit) {
     var pin by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
 
-    // Receivers time the PIN out, so open the keyboard immediately.
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
-
     val canSubmit = pin.length >= PIN_LENGTH
 
-    AlertDialog(
+    KiteDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.pin_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Text(
-                    text = stringResource(R.string.pin_body, receiverName),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(stringResource(R.string.pin_body, receiverName))
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { input ->
@@ -60,7 +58,7 @@ fun PinDialog(receiverName: String, onSubmit: (String) -> Unit, onDismiss: () ->
                     },
                     label = { Text(stringResource(R.string.pin_label)) },
                     singleLine = true,
-                    textStyle = MaterialTheme.typography.headlineSmall.copy(
+                    textStyle = MaterialTheme.typography.headlineSmallEmphasized.copy(
                         textAlign = TextAlign.Center,
                     ),
                     keyboardOptions = KeyboardOptions(
@@ -74,10 +72,12 @@ fun PinDialog(receiverName: String, onSubmit: (String) -> Unit, onDismiss: () ->
                         .fillMaxWidth()
                         .focusRequester(focusRequester),
                 )
+                // Receivers time the PIN out, so open the keyboard immediately.
+                LaunchedEffect(Unit) { focusRequester.requestFocus() }
             }
         },
         confirmButton = {
-            TextButton(
+            KiteTextButton(
                 onClick = { onSubmit(pin) },
                 enabled = canSubmit,
             ) {
@@ -85,7 +85,7 @@ fun PinDialog(receiverName: String, onSubmit: (String) -> Unit, onDismiss: () ->
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            KiteTextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.action_cancel))
             }
         },

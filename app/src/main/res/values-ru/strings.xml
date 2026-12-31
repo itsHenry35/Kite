@@ -116,7 +116,26 @@
     <string name="update_install_failed">Не удалось открыть установщик Android.</string>
     <string name="audio_outputs">Выходы звука</string>
     <string name="multiroom_connecting">Подключение…</string>
-    <string name="multiroom_playing">Воспроизведение</string>
+    <string name="multiroom_connected">Подключено</string>
+    <string name="multiroom_group_volume">Общая громкость</string>
+    <string name="multiroom_mute">Выключить звук</string>
+    <string name="multiroom_unmute">Включить звук</string>
+    <string name="multiroom_screen_only">Только экран</string>
+    <string name="action_close">Закрыть</string>
     <string name="multiroom_failed">Не удалось воспроизвести</string>
     <string name="multiroom_no_receivers">Другие аудиоприёмники не найдены.</string>
+    <string name="settings_now_playing_access">Доступ к текущему воспроизведению</string>
+    <string name="settings_now_playing_access_summary">Разрешить Kite получать данные и управлять активным плеером во время трансляции.</string>
+    <string name="settings_cast_artwork">Поделиться обложкой альбома</string>
+    <string name="settings_cast_artwork_summary">Передавать обложку на приёмники, в том числе для подсветки HomePod.</string>
+    <string name="cast_media_previous">Предыдущий трек</string>
+    <string name="cast_media_next">Следующий трек</string>
+    <string name="cast_media_play">Воспроизвести</string>
+    <string name="cast_media_pause">Пауза</string>
+    <string name="cast_media_position">Позиция воспроизведения</string>
+    <string name="settings_access_granted">Разрешён</string>
+    <string name="settings_access_denied">Нет доступа</string>
+    <string name="receiver_cast_options">Параметры трансляции</string>
+    <string name="receiver_volume_unknown">Громкость неизвестна</string>
+    <string name="error_airplay_approval_timeout">Время ожидания подтверждения AirPlay истекло.</string>
 </resources>

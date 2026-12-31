@@ -65,7 +65,7 @@ class ModernAudioStream internal constructor(
     private val redundancyLock = Any()
 
     /** Guards the one-time initial TimeAnnounce at the first real frame. */
-    private val syncClock = AudioSyncClock()
+    private val syncClock = AudioSyncClock(codec.samplesPerFrame)
 
     private val framesSent = AtomicLong(0)
     private val bytesSent = AtomicLong(0)

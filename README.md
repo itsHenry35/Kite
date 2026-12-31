@@ -21,6 +21,9 @@ a Mac, Apple TV, or any AirPlay receiver.
 - Mirror your screen to a Mac, Apple TV, or any AirPlay receiver
 - Sound included: long-press a receiver to choose screen with sound, screen
   without sound, or sound only
+- Send audio to multiple speakers and add or remove any speaker during a cast
+- With notification access, share track information and optional artwork and
+  control the active Android player from compatible receivers
 - One-time pairing on Mac and Apple TV — enter the PIN shown on screen once,
   then every connection just works
 - Adjustable resolution, frame rate and bit rate (up to 200 Mbps)
@@ -49,6 +52,8 @@ Kite builds on years of open-source AirPlay work. Thanks to:
 - [UxPlay](https://github.com/FDH2/UxPlay) — open-source AirPlay receiver; a
   key reference during development
 - [pyatv](https://github.com/postlund/pyatv) — AirPlay 2 protocol reference
+- [XiangTou](https://github.com/luowodeshijie/XiangTou) — Android audio casting, media control,
+  Now Playing metadata and artwork reference
 - [shairport-sync](https://github.com/mikebrady/shairport-sync) — pairing and
   timing reference
 - [openairplay](https://github.com/openairplay/airplay-spec) — early protocol

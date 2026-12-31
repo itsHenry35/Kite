@@ -22,10 +22,9 @@ internal fun mirrorAudioCodec(info: PlistValue.Dict?, hasAacEld: () -> Boolean):
     }
 }
 
-/** doubletake screenLatenciesForHint, retaining the normal profile for unknown routes. */
+/** Screen mirroring uses doubletake's normal profile. Audio groups use their shared lead. */
 internal enum class MirrorPlayout(val audioMs: Int, val videoMs: Int) {
     NORMAL(85, 75),
-    WIFI(170, 100),
     GROUPED_AUDIO(MULTIROOM_PLAYOUT_MS, NORMAL.videoMs),
     ;
 

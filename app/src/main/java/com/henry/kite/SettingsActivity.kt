@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.henry.kite.logs.Logs
+import com.henry.kite.service.hasCastMediaAccess
 import com.henry.kite.ui.GITHUB_URL
 import com.henry.kite.ui.SettingsScreen
 import com.henry.kite.ui.theme.KiteTheme
@@ -45,21 +46,25 @@ class SettingsActivity : AppCompatActivity() {
             KiteTheme {
                 val settings by viewModel.settings.collectAsStateWithLifecycle()
                 var isBatteryExempt by remember { mutableStateOf(isIgnoringBatteryOptimizations()) }
+                var hasMediaAccess by remember { mutableStateOf(hasCastMediaAccess()) }
 
-                // The exemption is granted in a system dialog, so the answer only
-                // shows up once this screen comes back to the foreground.
+                // System Settings changes are visible on returning to Kite.
                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
                     isBatteryExempt = isIgnoringBatteryOptimizations()
+                    hasMediaAccess = hasCastMediaAccess()
                 }
 
                 SettingsScreen(
                     settings = settings,
                     isBatteryExempt = isBatteryExempt,
+                    hasMediaAccess = hasMediaAccess,
                     onSelectQuality = viewModel::setQuality,
                     onSelectFrameRate = viewModel::setFrameRate,
                     onSelectBitRate = viewModel::setBitRateMbps,
                     onIgnoreReceiverResolutionLimitChange = viewModel::setIgnoreReceiverResolutionLimit,
                     onMutePhoneAudioChange = viewModel::setMutePhoneAudio,
+                    onShareCastArtworkChange = viewModel::setShareCastArtwork,
+                    onOpenCastMediaAccess = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
                     onRequestBatteryExemption = ::requestBatteryExemption,
                     onShareLogs = ::shareLogs,
                     onOpenSavedReceivers = ::openSavedReceivers,

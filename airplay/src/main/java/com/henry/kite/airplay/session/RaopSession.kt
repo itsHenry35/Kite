@@ -7,13 +7,12 @@ import com.henry.kite.airplay.rtsp.RtspClient
 import com.henry.kite.airplay.rtsp.RtspException
 import com.henry.kite.airplay.rtsp.RtspRequest
 import com.henry.kite.airplay.rtsp.RtspResponse
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.Closeable
 import java.net.DatagramPacket
@@ -49,18 +48,26 @@ class RaopSession(
     private val receiver: AirPlayReceiver,
     private val credentialStore: CredentialStore,
     private val multiroom: Boolean = false,
+    val dacpIdentity: DacpIdentity? = null,
+    clientName: String = "Kite",
 ) : Closeable {
 
-    private val client = RtspClient(receiver.address, receiver.port, clientName = "Kite")
+    private val client = RtspClient(receiver.address, receiver.port, clientName).apply {
+        this.dacpIdentity = this@RaopSession.dacpIdentity
+    }
+    val localAddress: InetAddress? get() = client.localAddress
     private val timingServer = TimingServer()
     private var requestCount = 0
     private var sessionUri: String = ""
     var receiverVolume: ReceiverVolumeControl? = null
         private set
+    var nowPlaying: ReceiverNowPlaying? = null
+        private set
 
     /** Carries the RTSP keep-alive for as long as the session is up. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var feedbackJob: Job? = null
+    private val disconnected = CompletableDeferred<AudioReceiverDisconnectedException>()
 
     /** UDP sender; non-null once SETUP resolved the receiver's audio port. */
     var audioStream: RaopAudioStream? = null
@@ -140,7 +147,12 @@ class RaopSession(
             header("RTP-Info", "seq=0;rtptime=${RaopAudioStream.FIRST_TIMESTAMP}")
         }
 
-        startFeedbackLoop()
+        startFeedbackLoop(sessionHeader)
+        bindMediaControls(sessionHeader, stream)
+        return stream
+    }
+
+    private fun bindMediaControls(sessionHeader: String?, stream: RaopAudioStream) {
         receiverVolume = ReceiverVolumeControl(sessionUri) { request ->
             sendAuthorized(request.method, request.uri) {
                 request.headers.forEach { (name, value) -> header(name, value) }
@@ -148,7 +160,7 @@ class RaopSession(
                 request.body?.let(::body)
             }
         }
-        return stream
+        nowPlaying = ReceiverNowPlaying(client, sessionUri, sessionHeader, rtpInfo = stream::currentRtpInfo)
     }
 
     /** Digest failures are raised by sendAuthorized. Other media refusals allow another transport. */
@@ -279,23 +291,21 @@ class RaopSession(
 
     /**
      * Keeps AirTunes v1 receivers from timing the session out — pyatv sends the
-     * same beat every 25 seconds once RECORD has gone out. A failure here is
-     * not fatal; the receiver decides when to give up.
+     * same beat every 25 seconds once RECORD has gone out.
      */
-    private fun startFeedbackLoop() {
+    private fun startFeedbackLoop(sessionHeader: String?) {
         feedbackJob?.cancel()
         feedbackJob = scope.launch {
-            while (isActive && client.isConnected) {
-                delay(FEEDBACK_INTERVAL_MS)
-                if (!isActive || !client.isConnected) break
-                runCatching { client.send(SetupRequests.feedback()) }
-                    .onFailure { Log.w(TAG, "RAOP feedback failed", it) }
-            }
+            disconnected.complete(client.waitForAudioDisconnect(FEEDBACK_INTERVAL_MS, sessionHeader))
         }
     }
 
+    suspend fun awaitDisconnect(): AudioReceiverDisconnectedException = disconnected.await()
+
     override fun close() {
         receiverVolume = null
+        nowPlaying = null
+        disconnected.cancel()
         feedbackJob?.cancel()
         scope.cancel()
         runCatching {
@@ -391,6 +401,14 @@ class RaopAudioStream(
     val bytesSent: Long get() = bytesCounter.get()
     private val bytesCounter = AtomicLong(0)
 
+    @Volatile private var latestRtpInfo = -1L
+
+    internal fun currentRtpInfo(): String? {
+        val packed = latestRtpInfo
+        if (packed < 0) return null
+        return "seq=${packed ushr 32};rtptime=${packed and 0xFFFFFFFFL}"
+    }
+
     private val controlThread = Thread({ controlLoop(controlSocket) }, "kite-raop-control").apply {
         isDaemon = true
         start()
@@ -472,6 +490,7 @@ class RaopAudioStream(
         payload.copyInto(rtp, RTP_HEADER_BYTES)
 
         socket.send(DatagramPacket(rtp, rtp.size, InetSocketAddress(address, port)))
+        latestRtpInfo = (s.toLong() shl 32) or (timestamp and 0xFFFFFFFFL)
         bytesCounter.addAndGet(rtp.size.toLong())
         synchronized(resendLock) {
             recentPackets.addLast(rtp)

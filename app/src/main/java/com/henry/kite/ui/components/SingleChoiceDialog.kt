@@ -2,17 +2,15 @@ package com.henry.kite.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -29,40 +27,41 @@ import com.henry.kite.R
 fun <T> SingleChoiceDialog(
     title: String,
     options: List<ChoiceOption<T>>,
-    selected: T,
+    selected: T?,
     onSelect: (T) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    KiteDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
-                options.forEach { option ->
-                    val isSelected = option.value == selected
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .selectable(
-                                selected = isSelected,
-                                onClick = {
-                                    onSelect(option.value)
-                                    onDismiss()
-                                },
-                            )
-                            .padding(vertical = 12.dp),
-                    ) {
-                        // The whole row is the target, so the button itself is inert.
-                        RadioButton(selected = isSelected, onClick = null)
-                        Text(option.label, style = MaterialTheme.typography.bodyLarge)
+            Column(
+                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())
+                    .then(if (selected != null) Modifier.selectableGroup() else Modifier),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+            ) {
+                options.forEachIndexed { index, option ->
+                    val choose = {
+                        onSelect(option.value)
+                        onDismiss()
+                    }
+                    val shapes = ListItemDefaults.segmentedShapes(index, options.size)
+                    if (selected == null) {
+                        SegmentedListItem(onClick = choose, shapes = shapes) { Text(option.label) }
+                    } else {
+                        val isSelected = option.value == selected
+                        SegmentedListItem(
+                            selected = isSelected,
+                            onClick = choose,
+                            shapes = shapes,
+                            trailingContent = { RadioButton(selected = isSelected, onClick = null) },
+                        ) { Text(option.label) }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            KiteTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         },
     )
 }

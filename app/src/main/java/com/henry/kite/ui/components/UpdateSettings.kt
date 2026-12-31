@@ -3,13 +3,10 @@ package com.henry.kite.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -25,12 +22,12 @@ import com.henry.kite.update.UpdateState
 import com.henry.kite.update.UpdateViewModel
 
 @Composable
-internal fun UpdateSettings(model: UpdateViewModel = viewModel()) {
+internal fun UpdateSettings(shapes: ListItemShapes, model: UpdateViewModel = viewModel()) {
     val state by model.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.resumeInstall(context) }
 
-    SettingsRow(title = stringResource(R.string.update_check), onClick = model::check)
+    SettingsRow(title = stringResource(R.string.update_check), onClick = model::check, shapes = shapes)
     val phase = state
     if (phase != UpdateState.Idle) {
         UpdateDialog(phase, model::dismiss, model::download) { model.install(context) }
@@ -47,7 +44,7 @@ private fun UpdateDialog(state: UpdateState, onDismiss: () -> Unit, onDownload: 
         is UpdateState.Ready -> R.string.update_ready
         else -> R.string.update_check
     }
-    AlertDialog(
+    KiteDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(title)) },
         text = {
@@ -58,22 +55,22 @@ private fun UpdateDialog(state: UpdateState, onDismiss: () -> Unit, onDownload: 
         dismissButton = {
             when (state) {
                 is UpdateState.Available, is UpdateState.Ready, is UpdateState.Downloading, UpdateState.Checking ->
-                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+                    KiteTextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
 
                 else -> Unit
             }
         },
         confirmButton = {
             when (state) {
-                is UpdateState.Available -> Button(onClick = onDownload, shapes = ButtonDefaults.shapes()) {
+                is UpdateState.Available -> KiteTextButton(onClick = onDownload) {
                     Text(stringResource(R.string.update_download))
                 }
 
-                is UpdateState.Ready -> Button(onClick = onInstall, shapes = ButtonDefaults.shapes()) {
+                is UpdateState.Ready -> KiteTextButton(onClick = onInstall) {
                     Text(stringResource(R.string.update_install))
                 }
 
-                UpdateState.Current, is UpdateState.Failed -> TextButton(onClick = onDismiss) {
+                UpdateState.Current, is UpdateState.Failed -> KiteTextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.action_ok))
                 }
 

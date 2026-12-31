@@ -92,6 +92,11 @@ object BinaryPlistReader {
                     else -> throw MalformedPlistException("Unsupported real width 2^$nibble")
                 }
 
+                0x30 -> {
+                    if (nibble != 3) throw MalformedPlistException("Invalid date marker")
+                    PlistValue.Date(Double.fromBits(data.readBigEndian(at, 8)))
+                }
+
                 0x40 -> {
                     val (count, next) = readCount(nibble, at)
                     PlistValue.Data(slice(next, count))

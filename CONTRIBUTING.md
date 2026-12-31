@@ -399,6 +399,32 @@ Include:
 
 ---
 
+## Audio output groups and media events
+
+Pure audio uses an output group that owns one playback capture. Starting with
+one speaker seeds the group. Any member can then leave or rejoin independently.
+Screen mirroring keeps the video receiver as a separate output in the same
+picker. Each speaker retains its own AirPlay session, clock and send queue.
+
+Kite reads Android's active media session during a cast after the user enables
+notification access. It sends track information, progress and optional album
+artwork over DMAP and AirPlay 2 MediaRemote, following
+[XiangTou](https://github.com/luowodeshijie/XiangTou). Supported HomePod firmware
+can use the artwork with the incoming audio for Sound Glow. The artwork setting
+can be turned off while retaining text metadata and playback control.
+
+| Incoming event | Handling |
+|---|---|
+| AirPlay 2 clock updates | Existing timing handling |
+| AirPlay 2 media commands | Play, pause, toggle, stop, next, previous, seek and interval skip when the Android player advertises the corresponding action |
+| AirPlay 2 text, plist and MediaRemote volume notifications | Update that output's volume when the event contains a valid level |
+| RAOP DACP playback and volume requests | Restricted to the selected receiver and its per-session token |
+| Other AirPlay 2 commands | Record the event name for diagnostics without acting on it |
+
+Use a real HomePod to verify artwork, Sound Glow and remote controls. Validate
+Siri, Apple Watch and Home separately. RAOP playback on other receivers does
+not verify those integrations.
+
 ## License
 
 Kite is released under the GNU LGPL-3.0 (see `LICENSE`). By contributing you

@@ -324,12 +324,13 @@ internal object DirectAudioSetupRequests {
         plistDict {
             "deviceID" to deviceId
             "sessionUUID" to sessionUuid
+            // The receiver can use the name in its approval prompt with either clock.
+            "name" to clientName
             "timingProtocol" to if (peer == null) "NTP" else "PTP"
             if (peer == null) {
                 "timingPort" to timingPort
             } else {
                 "macAddress" to deviceId
-                "name" to clientName
                 "groupUUID" to checkNotNull(peer["ID"])
                 "groupContainsGroupLeader" to false
                 "timingPeerInfo" to peer
