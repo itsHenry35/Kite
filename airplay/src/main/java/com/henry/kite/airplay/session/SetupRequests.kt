@@ -165,8 +165,16 @@ object SetupRequests {
         uri: String,
         layout: AudioSetupLayout = AudioSetupLayout.CONTROL_PORT,
         feedbackSeed: Long? = null,
+        latencySamples: Int = MirrorPlayout.NORMAL.audioSamples,
     ): RtspRequest {
-        val stream = hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk, layout, feedbackSeed)
+        val stream = hapLegacyAudioDescriptor(
+            streamConnectionId,
+            controlPort,
+            shk,
+            layout,
+            feedbackSeed,
+            latencySamples,
+        )
         val body = plistDict {
             "deviceID" to deviceId
             "macAddress" to deviceId
@@ -199,6 +207,7 @@ object SetupRequests {
         shk: ByteArray,
         layout: AudioSetupLayout,
         feedbackSeed: Long? = null,
+        latencySamples: Int = MirrorPlayout.NORMAL.audioSamples,
     ): PlistValue.Dict = plistDict {
         "type" to STREAM_TYPE_AUDIO
         "streamConnectionID" to streamConnectionId
@@ -209,7 +218,7 @@ object SetupRequests {
         "audioMode" to "default"
         "usingScreen" to true
         "latencyMin" to 0
-        "latencyMax" to 3_748
+        "latencyMax" to latencySamples
         "redundantAudio" to 2
         "shk" to shk
         audioSetupPorts(layout, controlPort, feedbackSeed)
@@ -315,12 +324,13 @@ internal object DirectAudioSetupRequests {
         plistDict {
             "deviceID" to deviceId
             "sessionUUID" to sessionUuid
+            // The receiver can use the name in its approval prompt with either clock.
+            "name" to clientName
             "timingProtocol" to if (peer == null) "NTP" else "PTP"
             if (peer == null) {
                 "timingPort" to timingPort
             } else {
                 "macAddress" to deviceId
-                "name" to clientName
                 "groupUUID" to checkNotNull(peer["ID"])
                 "groupContainsGroupLeader" to false
                 "timingPeerInfo" to peer
@@ -534,8 +544,16 @@ object ModernSetupRequests {
         uri: String,
         layout: AudioSetupLayout = AudioSetupLayout.CONTROL_PORT,
         feedbackSeed: Long? = null,
+        latencySamples: Int = MirrorPlayout.NORMAL.audioSamples,
     ): RtspRequest {
-        val stream = SetupRequests.hapLegacyAudioDescriptor(streamConnectionId, controlPort, shk, layout, feedbackSeed)
+        val stream = SetupRequests.hapLegacyAudioDescriptor(
+            streamConnectionId,
+            controlPort,
+            shk,
+            layout,
+            feedbackSeed,
+            latencySamples,
+        )
         val body = plistDict {
             "streams" to PlistValue.Array(listOf(stream))
         }

@@ -32,6 +32,7 @@ class SettingsRepository(private val context: Context) {
             bitRateMbps = prefs[KEY_BIT_RATE_MBPS] ?: MirrorSettings.BIT_RATE_AUTO,
             mutePhoneAudio = prefs[KEY_MUTE_PHONE_AUDIO] ?: false,
             ignoreReceiverResolutionLimit = prefs[KEY_IGNORE_RECEIVER_RESOLUTION_LIMIT] ?: false,
+            shareCastArtwork = prefs[KEY_SHARE_CAST_ARTWORK] ?: true,
         )
     }
 
@@ -52,6 +53,8 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMutePhoneAudio(value: Boolean) = edit { it[KEY_MUTE_PHONE_AUDIO] = value }
 
+    suspend fun setShareCastArtwork(value: Boolean) = edit { it[KEY_SHARE_CAST_ARTWORK] = value }
+
     suspend fun setIgnoreReceiverResolutionLimit(value: Boolean) =
         edit { it[KEY_IGNORE_RECEIVER_RESOLUTION_LIMIT] = value }
 
@@ -68,6 +71,7 @@ class SettingsRepository(private val context: Context) {
         val KEY_FRAME_RATE = stringPreferencesKey("frameRate")
         val KEY_BIT_RATE_MBPS = intPreferencesKey("bitRateMbps")
         val KEY_MUTE_PHONE_AUDIO = booleanPreferencesKey("mutePhoneAudio")
+        val KEY_SHARE_CAST_ARTWORK = booleanPreferencesKey("shareCastArtwork")
         val KEY_IGNORE_RECEIVER_RESOLUTION_LIMIT = booleanPreferencesKey("ignoreReceiverResolutionLimit")
     }
 }

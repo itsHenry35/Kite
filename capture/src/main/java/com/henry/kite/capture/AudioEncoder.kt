@@ -52,7 +52,7 @@ class AudioEncoder(
     override fun frames(): Flow<EncodedAudioFrame> = frames(null)
 
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
-    fun frames(activity: PlaybackActivity?): Flow<EncodedAudioFrame> = callbackFlow {
+    fun frames(activity: PlaybackActivity?, onPcm: PcmTap? = null): Flow<EncodedAudioFrame> = callbackFlow {
         val thread = HandlerThread("kite-audio-encoder").apply { start() }
         callbackThread = thread
         val handler = Handler(thread.looper)
@@ -108,7 +108,7 @@ class AudioEncoder(
             audioRecord.startRecording()
 
             isCapturing = true
-            readerThread = thread(name = "kite-audio-reader") { pumpAudio(encoder, audioRecord, activity) }
+            readerThread = thread(name = "kite-audio-reader") { pumpAudio(encoder, audioRecord, activity, onPcm) }
 
             Log.i(
                 TAG,
@@ -136,7 +136,7 @@ class AudioEncoder(
      * `AudioRecord.read` blocks, so this cannot live on the codec callback
      * handler without stalling the encoder's output.
      */
-    private fun pumpAudio(encoder: MediaCodec, audioRecord: AudioRecord, activity: PlaybackActivity?) {
+    private fun pumpAudio(encoder: MediaCodec, audioRecord: AudioRecord, activity: PlaybackActivity?, onPcm: PcmTap?) {
         val frameBytes = format.channelCount * BYTES_PER_SAMPLE * AudioFormat.SAMPLES_PER_FRAME
         val pcm = ByteArray(frameBytes)
 
@@ -149,6 +149,7 @@ class AudioEncoder(
             activity?.onPcm(pcm, read)
             val durationUs = read * 1_000_000L / (format.channelCount * BYTES_PER_SAMPLE * format.sampleRate)
             val firstSampleUs = System.nanoTime() / 1_000 - durationUs
+            onPcm?.invoke(pcm, read, firstSampleUs * 1_000)
 
             // Continuous PCM level probe: distinguishes "capture works but the
             // receiver rejects the stream" from "capture returns silence"

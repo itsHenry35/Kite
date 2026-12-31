@@ -11,18 +11,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -32,40 +25,36 @@ import com.henry.kite.airplay.session.SessionState
 import com.henry.kite.service.MirrorService
 import com.henry.kite.service.startCast
 import com.henry.kite.ui.DiscoveryScreen
+import com.henry.kite.ui.components.ChoiceOption
 import com.henry.kite.ui.components.PasswordDialog
 import com.henry.kite.ui.components.PinDialog
+import com.henry.kite.ui.components.SingleChoiceDialog
 import com.henry.kite.ui.theme.KiteTheme
 import com.henry.kite.vm.MirrorViewModel
+import com.henry.kite.vm.PendingCast
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MirrorViewModel by viewModels()
 
-    private var pendingAudioOnly = false
-    private var pendingVideoOnly = false
-
     private val projectionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val receiver = viewModel.pendingReceiver
-        viewModel.pendingReceiver = null
-        val audioOnly = pendingAudioOnly
-        val videoOnly = pendingVideoOnly
-        pendingAudioOnly = false
-        pendingVideoOnly = false
+        val pending = viewModel.pendingCast
+        viewModel.pendingCast = null
         val data = result.data
-        if (result.resultCode != Activity.RESULT_OK || data == null || receiver == null) {
+        if (result.resultCode != Activity.RESULT_OK || data == null || pending == null) {
             return@registerForActivityResult
         }
         lifecycleScope.launch {
             startCast(
                 context = this@MainActivity,
-                receiver = receiver,
+                receiver = pending.receiver,
                 resultCode = result.resultCode,
                 resultData = data,
-                audioOnly = audioOnly,
-                videoOnly = videoOnly,
+                audioOnly = pending.audioOnly,
+                videoOnly = pending.videoOnly,
             )
         }
     }
@@ -83,7 +72,6 @@ class MainActivity : ComponentActivity() {
         requestRuntimePermissions()
 
         setContent {
-            @OptIn(ExperimentalMaterial3Api::class)
             KiteTheme {
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
@@ -102,7 +90,7 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState,
                     sessionState = sessionState,
                     onStartMirroring = ::requestProjection,
-                    onReceiverLongPress = { audioOnlyTarget = it },
+                    onReceiverOptions = { audioOnlyTarget = it },
                     onStopMirroring = {
                         MirrorService.stop(this)
                         viewModel.onSessionEnded()
@@ -112,56 +100,27 @@ class MainActivity : ComponentActivity() {
                     },
                 )
 
-                // Long-press presents the choices instead of committing to one:
-                // screen with sound, screen without sound, or just the sound.
-                // An AlertDialog, same as every other dialog in this app — its
-                // surface color matches by construction.
                 audioOnlyTarget?.let { receiver ->
-                    androidx.compose.material3.AlertDialog(
-                        onDismissRequest = { audioOnlyTarget = null },
-                        title = { Text(receiver.name) },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                androidx.compose.material3.TextButton(
-                                    onClick = {
-                                        audioOnlyTarget = null
-                                        requestProjection(receiver)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.receiver_action_mirror),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                androidx.compose.material3.TextButton(
-                                    onClick = {
-                                        audioOnlyTarget = null
-                                        requestProjection(receiver, videoOnly = true)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.receiver_action_video_only),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                androidx.compose.material3.TextButton(
-                                    onClick = {
-                                        audioOnlyTarget = null
-                                        requestProjection(receiver, audioOnly = true)
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(
-                                        stringResource(R.string.receiver_action_audio_only),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                            }
-                        },
-                        confirmButton = {},
-                        dismissButton = {},
+                    val options = listOf(
+                        ChoiceOption(
+                            PendingCast(receiver, audioOnly = false, videoOnly = false),
+                            stringResource(R.string.receiver_action_mirror),
+                        ),
+                        ChoiceOption(
+                            PendingCast(receiver, audioOnly = false, videoOnly = true),
+                            stringResource(R.string.receiver_action_video_only),
+                        ),
+                        ChoiceOption(
+                            PendingCast(receiver, audioOnly = true, videoOnly = false),
+                            stringResource(R.string.receiver_action_audio_only),
+                        ),
+                    )
+                    SingleChoiceDialog(
+                        title = receiver.name,
+                        options = options,
+                        selected = null,
+                        onSelect = { requestProjection(it.receiver, it.audioOnly, it.videoOnly) },
+                        onDismiss = { audioOnlyTarget = null },
                     )
                 }
 
@@ -194,9 +153,7 @@ class MainActivity : ComponentActivity() {
         ) {
             return // A session is already running.
         }
-        viewModel.pendingReceiver = receiver
-        pendingAudioOnly = audioOnly
-        pendingVideoOnly = videoOnly
+        viewModel.pendingCast = PendingCast(receiver, audioOnly, videoOnly)
         val manager = getSystemService(MediaProjectionManager::class.java)
         projectionLauncher.launch(manager.createScreenCaptureIntent())
     }

@@ -65,7 +65,7 @@ class ModernAudioStream internal constructor(
     private val redundancyLock = Any()
 
     /** Guards the one-time initial TimeAnnounce at the first real frame. */
-    private val syncClock = AudioSyncClock()
+    private val syncClock = AudioSyncClock(codec.samplesPerFrame)
 
     private val framesSent = AtomicLong(0)
     private val bytesSent = AtomicLong(0)
@@ -163,6 +163,7 @@ class ModernAudioStream internal constructor(
     }
 
     internal fun startFeedback(setup: MirrorAudioSetup, sharedSecret: ByteArray) {
+        if (playout == MirrorPlayout.GROUPED_AUDIO) return
         val seed = setup.feedbackSeed ?: return
         val port = setup.response.mediaDataControlPort() ?: return
         feedback = AudioLatencyFeedback(
@@ -366,7 +367,7 @@ class ModernAudioStream internal constructor(
 
         /** ALAC frame length; the RTP timestamp step. */
         const val SAMPLES_PER_FRAME = 352L
-        internal const val DIRECT_AUDIO_LEAD_SAMPLES = 88_200
+        internal const val DIRECT_AUDIO_LEAD_SAMPLES = MULTIROOM_PLAYOUT_MS * 44_100 / 1_000
     }
 }
 
@@ -394,7 +395,7 @@ internal class MirrorAudioRtpClock(
 }
 
 /** doubletake wallAudioClock and sharedPTPClock map the same monotonic sample timestamps. */
-internal class DirectAudioTiming(val sessionId: Int, val ptp: DirectPtpClock?) {
+internal class DirectAudioTiming(val sessionId: Int, val ptp: DirectPtpClock.Peer?) {
     private val baseWallNanos = System.currentTimeMillis() * 1_000_000L
     private val baseMonotonicNanos = System.nanoTime()
 

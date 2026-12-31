@@ -8,6 +8,8 @@ import com.henry.kite.airplay.plist.asString
 import com.henry.kite.airplay.rtsp.RtspClient
 import com.henry.kite.airplay.rtsp.RtspRequest
 import com.henry.kite.airplay.rtsp.RtspResponse
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.truncate
 
 class ReceiverVolumeControl internal constructor(
@@ -18,13 +20,26 @@ class ReceiverVolumeControl internal constructor(
         val headers = session?.let { request.headers + ("Session" to it) } ?: request.headers
         client.sendWithReadTimeout(request.copy(headers = headers), READ_TIMEOUT_MS)
     })
-    var levelDb: Double = DEFAULT_VOLUME_DB
-        private set
+    private val receiverLevel = MutableStateFlow<Double?>(null)
+    val levels = receiverLevel.asStateFlow()
+    val levelDb: Double? get() = receiverLevel.value
+
+    internal fun updateFromReceiver(db: Double) {
+        if (db in -30.0..0.0 || db == MUTED_VOLUME_DB) receiverLevel.value = db
+    }
+
+    internal fun observeInitialLevel(info: PlistValue.Dict?) {
+        if (info?.get("isMuted").asBool() == true) {
+            updateFromReceiver(MUTED_VOLUME_DB)
+        } else {
+            info?.get("initialVolume").asDouble()?.let(::updateFromReceiver)
+        }
+    }
 
     suspend fun setLevel(db: Double): Boolean {
         require(db.isFinite() && (db in -30.0..0.0 || db == MUTED_VOLUME_DB))
         val reply = send(ModernSetupRequests.modernVolume(uri, db))
-        if (reply.isSuccess) levelDb = db
+        if (reply.isSuccess) receiverLevel.value = db
         return reply.isSuccess
     }
 
@@ -36,7 +51,9 @@ class ReceiverVolumeControl internal constructor(
                 null
             }
         val target = initialReceiverLevel(receiver, info, initial)
-        if (target.send) setLevel(target.db) else levelDb = target.db
+        initial?.let(::updateFromReceiver)
+        observeInitialLevel(info)
+        if (target.send) setLevel(target.db) else updateFromReceiver(target.db)
     }
 
     private suspend fun getLevel(): Double? {

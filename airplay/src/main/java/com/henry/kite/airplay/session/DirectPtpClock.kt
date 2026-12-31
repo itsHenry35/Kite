@@ -13,9 +13,8 @@ import java.security.SecureRandom
 import java.util.UUID
 import kotlin.concurrent.thread
 
-/** One direct audio receiver, following doubletake's sharedPTPClock packet exchange. */
+/** One leased clock for direct audio receivers, following doubletake's sharedPTPClock. */
 internal class DirectPtpClock private constructor(
-    private val peer: InetAddress,
     private val event: DatagramSocket,
     private val general: DatagramSocket,
 ) : Closeable {
@@ -24,54 +23,49 @@ internal class DirectPtpClock private constructor(
     private val baseMonoNanos = System.nanoTime()
     private val baseWallNanos = System.currentTimeMillis() * 1_000_000L
     private val networkLock = Any()
-    private val exchangeLock = Any()
-    private var firstExchange = 0L
-    private var lastExchange = 0L
-    private var exchangeCount = 0
+    private val peers = mutableMapOf<InetAddress, Exchange>()
     private var periodic: Thread? = null
 
-    fun nanosAt(monotonicNanos: Long): Long = baseWallNanos + monotonicNanos - baseMonoNanos
+    private fun nanosAt(monotonicNanos: Long): Long = baseWallNanos + monotonicNanos - baseMonoNanos
 
-    fun start() {
+    private fun start() {
         thread(isDaemon = true, name = "kite-ptp-event") { receive(event) }
         thread(isDaemon = true, name = "kite-ptp-general") { receive(general) }
         periodic = thread(isDaemon = true, name = "kite-ptp-clock") { announceClock() }
     }
 
-    suspend fun awaitPeer(): Boolean = withTimeoutOrNull(6_000L) {
-        while (!peerReady() && !event.isClosed) delay(25)
-        peerReady()
-    } ?: false
-
-    private fun peerReady(): Boolean = synchronized(exchangeLock) {
-        val now = System.nanoTime()
-        exchangeCount >= 3 && now - firstExchange >= 2_300_000_000L &&
-            now - lastExchange <= EXCHANGE_GAP_NANOS
+    private fun peerReady(peer: InetAddress): Boolean = synchronized(networkLock) {
+        peers[peer]?.ready() == true
     }
 
     private fun announceClock() {
         var sequence = 0
         while (!event.isClosed) {
             try {
-                synchronized(networkLock) { sendAnnouncements(sequence) }
+                synchronized(networkLock) {
+                    peers.keys.forEach { peer ->
+                        try {
+                            sendAnnouncements(peer, sequence)
+                        } catch (e: IOException) {
+                            if (!event.isClosed) Log.w(TAG, "Could not send PTP clock messages to $peer", e)
+                        }
+                    }
+                }
                 sequence++
                 Thread.sleep(125)
             } catch (_: InterruptedException) {
-                return
-            } catch (e: IOException) {
-                if (!event.isClosed) Log.w(TAG, "Could not send PTP clock messages", e)
                 return
             }
         }
     }
 
-    private fun sendAnnouncements(sequence: Int) {
+    private fun sendAnnouncements(peer: InetAddress, sequence: Int) {
         if (sequence % 8 == 0) {
-            send(general, GENERAL_PORT, PtpPackets.announce(clockId, sequence / 8))
-            send(general, GENERAL_PORT, PtpPackets.signaling(clockId, sequence / 8))
+            send(peer, general, GENERAL_PORT, PtpPackets.announce(clockId, sequence / 8))
+            send(peer, general, GENERAL_PORT, PtpPackets.signaling(clockId, sequence / 8))
         }
-        send(event, EVENT_PORT, PtpPackets.sync(clockId, sequence))
-        send(general, GENERAL_PORT, PtpPackets.followUp(clockId, sequence, nanosAt(System.nanoTime())))
+        send(peer, event, EVENT_PORT, PtpPackets.sync(clockId, sequence))
+        send(peer, general, GENERAL_PORT, PtpPackets.followUp(clockId, sequence, nanosAt(System.nanoTime())))
     }
 
     private fun receive(socket: DatagramSocket) {
@@ -82,8 +76,17 @@ internal class DirectPtpClock private constructor(
                 socket.receive(datagram)
                 val receivedAt = nanosAt(System.nanoTime())
                 val packet = PtpPackets.read(buffer, datagram.length)
-                if (datagram.address == peer && packet != null && packet.getLong(20) != clockId) {
-                    synchronized(networkLock) { respond(packet, receivedAt) }
+                if (packet != null && packet.getLong(20) != clockId) {
+                    synchronized(networkLock) {
+                        val peer = datagram.address
+                        peers[peer]?.let { exchange ->
+                            try {
+                                respond(peer, packet, receivedAt, exchange)
+                            } catch (e: IOException) {
+                                if (!socket.isClosed) Log.w(TAG, "PTP reply failed for $peer", e)
+                            }
+                        }
+                    }
                 }
             } catch (e: IOException) {
                 if (!socket.isClosed) Log.w(TAG, "PTP receive failed", e)
@@ -92,20 +95,22 @@ internal class DirectPtpClock private constructor(
         }
     }
 
-    private fun respond(packet: ByteBuffer, receivedAt: Long) {
+    private fun respond(peer: InetAddress, packet: ByteBuffer, receivedAt: Long, exchange: Exchange) {
         if (packet.limit() < PtpPackets.HEADER_SIZE + 10) return
         when (packet[0].toInt() and 15) {
             PtpPackets.DELAY_REQUEST -> {
                 send(
+                    peer,
                     general,
                     GENERAL_PORT,
                     PtpPackets.timedResponse(packet, PtpPackets.DELAY_RESPONSE, clockId, receivedAt),
                 )
-                recordExchange()
+                exchange.record()
             }
 
             PtpPackets.PEER_DELAY_REQUEST -> {
                 send(
+                    peer,
                     event,
                     EVENT_PORT,
                     PtpPackets.timedResponse(packet, PtpPackets.PEER_DELAY_RESPONSE, clockId, receivedAt),
@@ -116,25 +121,55 @@ internal class DirectPtpClock private constructor(
                     clockId,
                     nanosAt(System.nanoTime()),
                 )
-                send(general, GENERAL_PORT, followUp)
-                recordExchange()
+                send(peer, general, GENERAL_PORT, followUp)
+                exchange.record()
             }
 
-            PtpPackets.SIGNALING -> PtpPackets.unicastGrant(packet, clockId)?.let { send(general, GENERAL_PORT, it) }
+            PtpPackets.SIGNALING ->
+                PtpPackets.unicastGrant(packet, clockId)?.let { send(peer, general, GENERAL_PORT, it) }
         }
     }
 
-    private fun recordExchange() = synchronized(exchangeLock) {
-        val now = System.nanoTime()
-        if (exchangeCount == 0 || now - lastExchange > EXCHANGE_GAP_NANOS) {
-            firstExchange = now
-            exchangeCount = 0
+    private class Exchange {
+        var clients = 0
+        private var first = 0L
+        private var last = 0L
+        private var count = 0
+
+        fun record() {
+            val now = System.nanoTime()
+            if (count == 0 || now - last > EXCHANGE_GAP_NANOS) {
+                first = now
+                count = 0
+            }
+            last = now
+            if (count < 3) count++
         }
-        lastExchange = now
-        if (exchangeCount < 3) exchangeCount++
+
+        fun ready(): Boolean {
+            val now = System.nanoTime()
+            return count >= 3 && now - first >= 2_300_000_000L && now - last <= EXCHANGE_GAP_NANOS
+        }
     }
 
-    private fun send(socket: DatagramSocket, port: Int, packet: ByteArray) =
+    internal class Peer(private val clock: DirectPtpClock, private val address: InetAddress) : Closeable {
+        private val released = java.util.concurrent.atomic.AtomicBoolean()
+        val clockId: Long get() = clock.clockId
+        val groupId: String get() = clock.groupId
+
+        fun nanosAt(monotonicNanos: Long): Long = clock.nanosAt(monotonicNanos)
+
+        suspend fun awaitPeer(): Boolean = withTimeoutOrNull(6_000L) {
+            while (!clock.peerReady(address) && !released.get()) delay(25)
+            !released.get()
+        } ?: false
+
+        override fun close() {
+            if (released.compareAndSet(false, true)) release(clock, address)
+        }
+    }
+
+    private fun send(peer: InetAddress, socket: DatagramSocket, port: Int, packet: ByteArray) =
         socket.send(DatagramPacket(packet, packet.size, peer, port))
 
     override fun close() {
@@ -149,10 +184,32 @@ internal class DirectPtpClock private constructor(
         private const val GENERAL_PORT = 320
         private const val EXCHANGE_GAP_NANOS = 3_000_000_000L
 
-        fun bind(peer: InetAddress): DirectPtpClock {
+        private val allocationLock = Any()
+        private var shared: DirectPtpClock? = null
+
+        fun acquire(peer: InetAddress): Peer = synchronized(allocationLock) {
+            val clock = shared ?: bind().also { shared = it }
+            synchronized(clock.networkLock) { clock.peers.getOrPut(peer, ::Exchange).clients++ }
+            Peer(clock, peer)
+        }
+
+        private fun release(clock: DirectPtpClock, peer: InetAddress) = synchronized(allocationLock) {
+            val empty = synchronized(clock.networkLock) {
+                val exchange = checkNotNull(clock.peers[peer])
+                exchange.clients--
+                if (exchange.clients == 0) clock.peers.remove(peer)
+                clock.peers.isEmpty()
+            }
+            if (empty) {
+                shared = null
+                clock.close()
+            }
+        }
+
+        private fun bind(): DirectPtpClock {
             val event = DatagramSocket(EVENT_PORT)
             try {
-                return DirectPtpClock(peer, event, DatagramSocket(GENERAL_PORT))
+                return DirectPtpClock(event, DatagramSocket(GENERAL_PORT)).also { it.start() }
             } catch (e: Exception) {
                 event.close()
                 throw e

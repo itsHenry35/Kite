@@ -38,7 +38,7 @@ class AudioPcmSource(
     private var isCapturing = false
 
     @SuppressLint("MissingPermission") // Playback capture is authorised by the projection.
-    fun frames(activity: PlaybackActivity? = null): Flow<ByteArray> = callbackFlow {
+    fun frames(activity: PlaybackActivity? = null, onPcm: PcmTap? = null): Flow<ByteArray> = callbackFlow {
         val audioRecord = createAudioRecord()
         record = audioRecord
         try {
@@ -49,12 +49,17 @@ class AudioPcmSource(
                 "Capturing PCM ${format.sampleRate}Hz x${format.channelCount}, $chunkBytes-byte chunks",
             )
             val buffer = ByteArray(chunkBytes)
+            var filled = 0
             while (isCapturing && isActive) {
-                val read = audioRecord.read(buffer, 0, buffer.size)
+                val read = audioRecord.read(buffer, filled, buffer.size - filled)
                 check(read >= 0 || !isCapturing) { "AudioRecord read returned $read" }
-                if (read > 0) {
-                    activity?.onPcm(buffer, read)
-                    if (trySend(buffer.copyOf(read)).isClosed) break
+                filled += read.coerceAtLeast(0)
+                if (filled == buffer.size) {
+                    activity?.onPcm(buffer, filled)
+                    val duration = filled * 1_000_000_000L / (format.sampleRate * format.channelCount * 2)
+                    onPcm?.invoke(buffer, filled, System.nanoTime() - duration)
+                    if (trySend(buffer.copyOf()).isClosed) break
+                    filled = 0
                 }
             }
         } catch (e: Exception) {

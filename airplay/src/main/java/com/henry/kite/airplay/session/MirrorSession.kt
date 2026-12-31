@@ -58,7 +58,7 @@ class MirrorSession(
     private val clientName: String,
     private val allowAudioFeedback: Boolean = true,
     private val hasAacEld: () -> Boolean = { false },
-    wirelessNetwork: Boolean = false,
+    private val groupedAudio: Boolean = false,
 ) : Closeable {
 
     /** Asked for the PIN on screen. Returning null aborts pairing. */
@@ -129,10 +129,13 @@ class MirrorSession(
     private var activeFeatures: FeatureFlags = receiver.features
     private var activeSourceVersion: String? = receiver.sourceVersion
     private var receiverInfo: PlistValue.Dict? = null
-    private val playout = if (wirelessNetwork) MirrorPlayout.WIFI else MirrorPlayout.NORMAL
+    private val playout = if (groupedAudio) MirrorPlayout.GROUPED_AUDIO else MirrorPlayout.NORMAL
     var audioCodec: MirrorAudioCodec = MirrorAudioCodec.ALAC
         private set
     val receiverVolume: ReceiverVolumeControl? get() = modernSetup?.volume ?: legacyHapVolume
+    val nowPlaying: ReceiverNowPlaying? get() = modernSetup?.nowPlaying
+
+    @Volatile var onMediaCommand: ((AirPlayMediaCommand) -> Unit)? = null
     private var legacyHapVolume: ReceiverVolumeControl? = null
 
     /** Previous sample, so [refreshStatistics] can turn totals into a rate. */
@@ -252,6 +255,7 @@ class MirrorSession(
                     clock,
                     allowAudioFeedback,
                     receiverInfo,
+                    playout = playout,
                 )
                 val result = setup.setup(
                     credentials,
@@ -363,6 +367,12 @@ class MirrorSession(
         videoEnabled: Boolean,
         timingProtocol: String,
     ): ModernSessionSetup.SetupResult {
+        if (videoEnabled) {
+            Log.i(
+                TAG,
+                "[SETUP] Screen playout lead: video=${playout.videoMs} ms audio=${playout.audioMs} ms ($audioCodec)",
+            )
+        }
         val setup = ModernSessionSetup(
             client,
             sessionReceiver(),
@@ -374,6 +384,7 @@ class MirrorSession(
             audioCodec = audioCodec,
             playout = playout,
             receiverInfo = receiverInfo,
+            onMediaCommand = { onMediaCommand?.invoke(it) },
         )
         modernSetup = setup
         val mixedKey = fairPlay?.let(::streamMasterKey) ?: ByteArray(16).also(SecureRandom()::nextBytes)

@@ -3,13 +3,12 @@ package com.henry.kite.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,18 +34,15 @@ fun PasswordDialog(receiverName: String, onSubmit: (String) -> Unit, onDismiss: 
     var password by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
-
-    AlertDialog(
+    KiteDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.password_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Text(
-                    text = stringResource(R.string.password_body, receiverName),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(stringResource(R.string.password_body, receiverName))
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
@@ -64,10 +60,11 @@ fun PasswordDialog(receiverName: String, onSubmit: (String) -> Unit, onDismiss: 
                         .fillMaxWidth()
                         .focusRequester(focusRequester),
                 )
+                LaunchedEffect(Unit) { focusRequester.requestFocus() }
             }
         },
         confirmButton = {
-            TextButton(
+            KiteTextButton(
                 onClick = { onSubmit(password) },
                 enabled = password.isNotBlank(),
             ) {
@@ -75,7 +72,7 @@ fun PasswordDialog(receiverName: String, onSubmit: (String) -> Unit, onDismiss: 
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            KiteTextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.action_cancel))
             }
         },

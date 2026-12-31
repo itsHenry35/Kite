@@ -1,14 +1,5 @@
 package com.henry.kite.ui.components
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,102 +15,68 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.henry.kite.R
 import com.henry.kite.airplay.session.SessionState
-import com.henry.kite.service.MirrorController
 
-/** Motion follows the connection phase while the live metrics update in place. */
 @Composable
-fun StatusPanel(state: SessionState, modifier: Modifier = Modifier) {
+fun StatusPanel(state: SessionState, modifier: Modifier = Modifier, audioOutputs: @Composable () -> Unit = {}) {
     val isError = state is SessionState.Failed
-
+    val colors = MaterialTheme.colorScheme
     Surface(
-        shape = MaterialTheme.shapes.extraLarge,
-        color = if (isError) {
-            MaterialTheme.colorScheme.errorContainer
-        } else {
-            MaterialTheme.colorScheme.secondaryContainer
-        },
+        shape = MaterialTheme.shapes.large,
+        color = if (isError) colors.errorContainer else colors.secondaryContainer,
+        contentColor = if (isError) colors.onErrorContainer else colors.onSecondaryContainer,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AnimatedContent(
-                    targetState = state.statusIndicator(),
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-                    label = "castPhase",
-                ) { current ->
-                    StatusLeading(current)
-                }
+                StatusLeading(state.statusIndicator())
                 Spacer(Modifier.size(16.dp))
                 StatusText(state, Modifier.weight(1f))
             }
-            if (state is SessionState.Mirroring || state is SessionState.StreamingAudio) ReceiverVolumeSlider()
+            if (!isError) audioOutputs()
         }
     }
-}
-
-@Composable
-private fun ReceiverVolumeSlider() {
-    val volume by MirrorController.receiverVolume.collectAsState()
-    val db = volume ?: return
-    var selection by remember(db) { mutableFloatStateOf(db.coerceIn(-30f, 0f)) }
-    Text(stringResource(R.string.receiver_volume), style = MaterialTheme.typography.labelMedium)
-    Slider(
-        value = selection,
-        valueRange = -30f..0f,
-        onValueChange = { selection = it },
-        onValueChangeFinished = { MirrorController.setReceiverVolume(selection) },
-    )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun StatusLeading(indicator: StatusIndicator) {
     when (indicator) {
-        StatusIndicator.ACTIVE -> PulsingDot()
+        StatusIndicator.ACTIVE -> Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(12.dp).background(LocalContentColor.current, CircleShape))
+        }
 
         StatusIndicator.FAILED -> Icon(
             imageVector = Icons.Outlined.ErrorOutline,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onErrorContainer,
             modifier = Modifier.size(24.dp),
         )
 
         StatusIndicator.CONNECTING -> LoadingIndicator(
-            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            color = LocalContentColor.current,
             modifier = Modifier.size(24.dp),
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun StatusText(state: SessionState, modifier: Modifier = Modifier) {
-    val onContainer = if (state is SessionState.Failed) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    }
-
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val title = when (state) {
             is SessionState.Idle -> ""
@@ -134,9 +91,8 @@ private fun StatusText(state: SessionState, modifier: Modifier = Modifier) {
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = onContainer,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.titleSmallEmphasized,
         )
 
         val detail = when (state) {
@@ -157,9 +113,11 @@ private fun StatusText(state: SessionState, modifier: Modifier = Modifier) {
                 state.frameRate,
             ) + "  ·  " + formatRate(state.kilobitsPerSecond)
 
-            is SessionState.StreamingAudio ->
-                state.receiver.name +
-                    "  ·  " + formatRate(state.kilobitsPerSecond)
+            is SessionState.StreamingAudio -> if (state.kilobitsPerSecond > 0) {
+                formatRate(state.kilobitsPerSecond)
+            } else {
+                ""
+            }
 
             is SessionState.Failed -> if (state.requiresRepairing) {
                 stringResource(R.string.error_repair_needed)
@@ -173,7 +131,6 @@ private fun StatusText(state: SessionState, modifier: Modifier = Modifier) {
             Text(
                 text = detail,
                 style = MaterialTheme.typography.bodySmall,
-                color = onContainer.copy(alpha = 0.78f),
             )
         }
     }
@@ -185,33 +142,4 @@ private fun formatRate(kilobitsPerSecond: Long): String = if (kilobitsPerSecond 
     stringResource(R.string.mirroring_rate_kbps, kilobitsPerSecond)
 } else {
     stringResource(R.string.mirroring_rate_mbps, kilobitsPerSecond / 1000.0f)
-}
-
-/** Breathing dot: the one place a looping animation earns its keep. */
-@Composable
-private fun PulsingDot() {
-    val transition = rememberInfiniteTransition(label = "pulse")
-    val alpha by transition.animateFloat(
-        initialValue = 0.15f,
-        targetValue = 0.42f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_400),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulseAlpha",
-    )
-
-    Box(
-        Modifier
-            .size(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .size(22.dp)
-                .alpha(alpha)
-                .background(MaterialTheme.colorScheme.primary, CircleShape),
-        )
-        Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-    }
 }

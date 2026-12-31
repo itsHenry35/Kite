@@ -24,6 +24,23 @@ import org.junit.Test
  * accepts; these assertions pin the wire shape.
  */
 class SetupRequestsTest {
+    @Test
+    fun `grouped HAP audio advertises the same lead as direct audio`() {
+        val lead = MirrorPlayout.GROUPED_AUDIO.audioSamples
+        val request = ModernSetupRequests.hapAudioSetup(
+            streamConnectionId = 1L,
+            shk = ByteArray(32),
+            controlPort = 7001,
+            uri = "rtsp://receiver/1",
+            latencySamples = lead,
+        )
+        val stream = BinaryPlistReader.read(checkNotNull(request.body)).asDict()
+            ?.get("streams").asArray()?.single().asDict()
+
+        assertEquals(ModernAudioStream.DIRECT_AUDIO_LEAD_SAMPLES, lead)
+        assertEquals(lead, stream?.get("latencyMax").asInt())
+        assertEquals(MirrorPlayout.NORMAL.videoMs, MirrorPlayout.GROUPED_AUDIO.videoMs)
+    }
 
     @Before
     fun pinOsVersion() {
@@ -32,20 +49,33 @@ class SetupRequestsTest {
     }
 
     @Test
-    fun `mirror ELD setup uses the matching frame size and wireless lead`() {
+    fun `mirror ELD setup uses the matching frame size and the normal audio lead`() {
         val request = ModernSetupRequests.modernAudioSetup(
             14L,
             ByteArray(32),
             6001,
             "rtsp://test",
             codec = MirrorAudioCodec.AAC_ELD,
-            latencySamples = MirrorPlayout.WIFI.audioSamples,
+            latencySamples = MirrorPlayout.NORMAL.audioSamples,
         )
         val stream = BinaryPlistReader.read(request.body!!).asDict()?.get("streams").asArray()?.single().asDict()
         assertEquals(8, stream?.get("ct").asInt())
         assertEquals(480, stream?.get("spf").asInt())
         assertEquals(1L shl 24, stream?.get("audioFormat").asLong())
-        assertEquals(7_497, stream?.get("latencyMax").asInt())
+        assertEquals(3_748, stream?.get("latencyMax").asInt())
+    }
+
+    @Test
+    fun `screen mirroring announces a 75 millisecond video lead`() {
+        val request = ModernSetupRequests.modernVideoSetup(
+            streamConnectionId = 14L,
+            shk = ByteArray(32),
+            shiv = ByteArray(16),
+            uri = "rtsp://test",
+            latencyMs = MirrorPlayout.NORMAL.videoMs,
+        )
+        val stream = BinaryPlistReader.read(request.body!!).asDict()?.get("streams").asArray()?.single().asDict()
+        assertEquals(75, stream?.get("latencyMs").asInt())
     }
 
     @Test
@@ -88,6 +118,7 @@ class SetupRequestsTest {
         assertEquals("Kite", ptpBody?.get("name").asString())
         assertNull(ptpBody?.get("timingPort"))
         assertEquals("NTP", ntpBody?.get("timingProtocol").asString())
+        assertEquals("Kite", ntpBody?.get("name").asString())
         assertEquals(6000, ntpBody?.get("timingPort").asInt())
         assertNull(ntpBody?.get("timingPeerInfo"))
     }

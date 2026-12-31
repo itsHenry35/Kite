@@ -7,6 +7,21 @@ import java.nio.ByteBuffer
 
 class DirectAudioTimingTest {
     @Test
+    fun `grouped RAOP maps late join and dropped frames to captured audio time`() {
+        val earliest = RaopGroupTimeline()
+        val joined = RaopGroupTimeline()
+        val step = RaopAudioStream.SAMPLES_PER_FRAME
+        val origin = RaopAudioStream.FIRST_TIMESTAMP
+
+        assertEquals(origin, earliest.append(25 * step, 100L))
+        assertEquals(origin + 3 * step, earliest.append(28 * step, 200L))
+        assertEquals(origin, joined.append(28 * step, 200L))
+
+        assertEquals(earliest.anchor?.ntp, joined.anchor?.ntp)
+        assertEquals(origin + step, joined.append(29 * step, 210L))
+    }
+
+    @Test
     fun `direct TimeAnnounce maps both positions to one playhead`() {
         val ntp = ByteBuffer.wrap(directAudioTimeAnnounce(true, -12, 123L, null))
         assertEquals(20, ntp.capacity())

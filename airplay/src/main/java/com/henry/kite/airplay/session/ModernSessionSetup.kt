@@ -35,6 +35,7 @@ internal class ModernSessionSetup(
     private val audioCodec: MirrorAudioCodec = MirrorAudioCodec.ALAC,
     private val playout: MirrorPlayout = MirrorPlayout.NORMAL,
     private val receiverInfo: PlistValue.Dict? = null,
+    private val onMediaCommand: (AirPlayMediaCommand) -> Unit = {},
 ) {
 
     class SetupResult(
@@ -54,6 +55,8 @@ internal class ModernSessionSetup(
     var audioUri: String = ""
         private set
     var volume: ReceiverVolumeControl? = null
+        private set
+    var nowPlaying: ReceiverNowPlaying? = null
         private set
 
     private class ControlResult(
@@ -111,6 +114,7 @@ internal class ModernSessionSetup(
         }
 
         val audio = announceAudio(control.timing, timing, sharedSecret)
+        nowPlaying = ReceiverNowPlaying(client, audioUri, mediaRemote = true)
 
         client.sendIdentityHeaders = true
 
@@ -131,7 +135,12 @@ internal class ModernSessionSetup(
     }
 
     private fun openEvents(port: Int, sharedSecret: ByteArray, asyncPtp: Boolean): EventChannel? = try {
-        EventChannel.connect(receiver.address, port, sharedSecret, clock, asyncPtp)
+        EventChannel.connect(receiver.address, port, sharedSecret, clock, asyncPtp) { event ->
+            when (event) {
+                is AirPlayMediaEvent.Command -> onMediaCommand(event.command)
+                is AirPlayMediaEvent.Volume -> volume?.updateFromReceiver(event.db)
+            }
+        }
     } catch (e: IOException) {
         if (!asyncPtp) throw e
         Log.w(TAG, "Could not open the asynchronous PTP event channel", e)

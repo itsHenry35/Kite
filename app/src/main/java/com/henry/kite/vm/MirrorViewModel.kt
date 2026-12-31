@@ -12,7 +12,6 @@ import com.henry.kite.settings.MirrorSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -25,6 +24,8 @@ data class DiscoveryUiState(
     val isSearching: Boolean = true,
     val discoveryError: String? = null,
 )
+
+internal data class PendingCast(val receiver: AirPlayReceiver, val audioOnly: Boolean, val videoOnly: Boolean)
 
 class MirrorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -41,12 +42,10 @@ class MirrorViewModel(application: Application) : AndroidViewModel(application) 
     )
 
     /** Set while the receiver is showing a PIN and the dialog is up. */
-    private val _pinRequest = MutableStateFlow<AirPlayReceiver?>(null)
-    val pinRequest: StateFlow<AirPlayReceiver?> = _pinRequest.asStateFlow()
+    val pinRequest = MirrorController.pinRequest
 
     /** Set while a receiver is waiting for its AirPlay password (Digest auth). */
-    private val _passwordRequest = MutableStateFlow<AirPlayReceiver?>(null)
-    val passwordRequest: StateFlow<AirPlayReceiver?> = _passwordRequest.asStateFlow()
+    val passwordRequest = MirrorController.passwordRequest
 
     /**
      * Receiver the user tapped, held while the projection consent dialog is up.
@@ -54,7 +53,7 @@ class MirrorViewModel(application: Application) : AndroidViewModel(application) 
      * Lives here, not on the Activity, so rotating the screen while the system
      * dialog is showing does not lose the tap when the result arrives.
      */
-    var pendingReceiver: AirPlayReceiver? = null
+    internal var pendingCast: PendingCast? = null
 
     val sessionState: StateFlow<SessionState> = MirrorController.state
 
@@ -81,36 +80,21 @@ class MirrorViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         refreshPairedIds()
-        // The controller asks here when a receiver needs its PIN entered.
-        MirrorController.onPinRequired = { receiver -> _pinRequest.value = receiver }
-        // ... or its AirPlay password.
-        MirrorController.onPasswordRequired = { receiver -> _passwordRequest.value = receiver }
-        // The QS-tile picker hands off to this screen mid-session; if a pairing
-        // request is already waiting, pick it up so the dialog shows at once.
-        when (val state = MirrorController.state.value) {
-            is SessionState.AwaitingPin -> _pinRequest.value = state.receiver
-            is SessionState.AwaitingPassword -> _passwordRequest.value = state.receiver
-            else -> Unit
-        }
     }
 
     fun submitPin(pin: String) {
-        _pinRequest.value = null
         MirrorController.providePin(pin)
     }
 
     fun cancelPin() {
-        _pinRequest.value = null
         MirrorController.providePin(null)
     }
 
     fun submitPassword(password: String) {
-        _passwordRequest.value = null
         MirrorController.providePassword(password)
     }
 
     fun cancelPassword() {
-        _passwordRequest.value = null
         MirrorController.providePassword(null)
     }
 

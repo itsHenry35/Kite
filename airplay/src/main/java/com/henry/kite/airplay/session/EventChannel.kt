@@ -39,6 +39,7 @@ class EventChannel private constructor(
     private val keys: SessionKeys,
     private val clock: MirrorClock,
     private val scope: CoroutineScope,
+    private val onMediaEvent: (AirPlayMediaEvent) -> Unit,
 ) : java.io.Closeable {
     private var writeCounter = 0L
     private var readCounter = 0L
@@ -127,6 +128,7 @@ class EventChannel private constructor(
             if (request.clockId != null) {
                 clock.reanchorTimeline(request.clockId, allowInitialPtpAnchor)
             }
+            request.mediaEvent?.let(onMediaEvent)
             writeFrame(
                 "RTSP/1.0 200 OK\r\nCSeq: ${request.cseq}\r\nContent-Length: 0\r\n\r\n"
                     .toByteArray(Charsets.ISO_8859_1),
@@ -139,6 +141,7 @@ class EventChannel private constructor(
         val path: String,
         val cseq: Long,
         val clockId: Long?,
+        val mediaEvent: AirPlayMediaEvent?,
         val trailing: String,
     )
 
@@ -150,7 +153,10 @@ class EventChannel private constructor(
     private fun readRequest(pending: StringBuilder): ParsedRequest? {
         val text = pending.toString()
         val headerEnd = text.indexOf("\r\n\r\n")
-        if (headerEnd < 0) return null
+        if (headerEnd < 0) {
+            require(text.length <= MAX_EVENT_HEADER) { "Oversized event header" }
+            return null
+        }
         val headerBlock = text.substring(0, headerEnd)
         val bodyStart = headerEnd + 4
 
@@ -165,41 +171,63 @@ class EventChannel private constructor(
             if (colon <= 0) continue
             when (line.substring(0, colon).trim().lowercase()) {
                 "cseq" -> cseq = line.substring(colon + 1).trim().toLongOrNull() ?: 0L
-                "content-length" -> contentLength = line.substring(colon + 1).trim().toIntOrNull() ?: 0
+
+                "content-length" -> {
+                    contentLength = line.substring(colon + 1).trim().toIntOrNull()
+                        ?: throw IllegalArgumentException("Invalid event content length")
+                    require(contentLength in 0..MAX_EVENT_BODY) { "Oversized event body" }
+                }
             }
         }
         if (text.length < bodyStart + contentLength) return null
         val body = text.substring(bodyStart, bodyStart + contentLength)
         val trailing = text.substring(bodyStart + contentLength)
 
-        var clockId: Long? = null
-        if (contentLength > 0) {
-            runCatching {
-                val dict = BinaryPlistReader.read(body.toByteArray(Charsets.ISO_8859_1)).asDict()
-                if (dict?.get("type").asString() == "updateTimingPeerInfo") {
-                    clockId = dict?.get("value").asDict()?.get("ClockID")?.asLong()
-                }
-            }
+        val event = parseEvent(parts[0], parts[1], body)
+        return ParsedRequest(parts[0], parts[1], cseq, event.first, event.second, trailing)
+    }
+
+    private fun parseEvent(method: String, path: String, body: String): Pair<Long?, AirPlayMediaEvent?> {
+        val dict = if (body.startsWith("bplist00")) {
+            runCatching { BinaryPlistReader.read(body.toByteArray(Charsets.ISO_8859_1)).asDict() }.getOrNull()
+        } else {
+            null
         }
-        return ParsedRequest(parts[0], parts[1], cseq, clockId, trailing)
+        val type = dict?.get("type").asString()
+        val clockId = if (type == "updateTimingPeerInfo") {
+            dict?.get(
+                "value",
+            ).asDict()?.get("ClockID")?.asLong()
+        } else {
+            null
+        }
+        val media = airPlayMediaEvent(method, path, body, dict)
+        if (path.substringBefore('?') == "/command" && media == null && type != null) {
+            val name = (dict?.get("value").asString() ?: type).take(64).filter { it.isLetterOrDigit() || it == '_' }
+            Log.d(TAG, "Unhandled receiver command: $name")
+        }
+        return clockId to media
     }
 
     companion object {
         private const val TAG = "EventChannel"
         private const val MAX_FRAME = 0xFFFF
         private const val TAG_LEN = 16
+        private const val MAX_EVENT_HEADER = 16_384
+        private const val MAX_EVENT_BODY = 1_048_576
 
         /**
          * Connects to the receiver's event port and starts the serve loop that
          * acknowledges receiver commands. Returns null when the receiver
          * published no event port.
          */
-        fun connect(
+        internal fun connect(
             hostAddress: java.net.InetAddress,
             eventPort: Int,
             sharedSecret: ByteArray,
             clock: MirrorClock,
             allowInitialPtpAnchor: Boolean = false,
+            onMediaEvent: (AirPlayMediaEvent) -> Unit = {},
         ): EventChannel? {
             if (eventPort <= 0) return null
             val socket = Socket()
@@ -224,6 +252,7 @@ class EventChannel private constructor(
                 keys,
                 clock,
                 CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                onMediaEvent,
             )
             channel.serve(allowInitialPtpAnchor)
             Log.i(TAG, "Connected to receiver event port $eventPort (encrypted)")

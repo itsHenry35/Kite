@@ -34,6 +34,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setMutePhoneAudio(value: Boolean) = viewModelScope.launch { repository.setMutePhoneAudio(value) }
 
+    fun setShareCastArtwork(value: Boolean) = viewModelScope.launch { repository.setShareCastArtwork(value) }
+
     fun setIgnoreReceiverResolutionLimit(value: Boolean) = viewModelScope.launch {
         repository.setIgnoreReceiverResolutionLimit(value)
     }

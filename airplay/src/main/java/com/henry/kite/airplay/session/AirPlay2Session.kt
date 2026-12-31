@@ -25,12 +25,11 @@ import com.henry.kite.airplay.rtsp.RtspClient
 import com.henry.kite.airplay.rtsp.RtspException
 import com.henry.kite.airplay.rtsp.RtspRequest
 import com.henry.kite.airplay.rtsp.RtspResponse
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.Closeable
 import java.net.DatagramSocket
@@ -47,10 +46,16 @@ class AirPlay2Session(
     private val clientName: String,
 ) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val disconnected = CompletableDeferred<AudioReceiverDisconnectedException>()
     private var active: Connection? = null
     val receiverVolume: ReceiverVolumeControl? get() = active?.volume
+    val nowPlaying: ReceiverNowPlaying? get() = active?.nowPlaying
+
+    @Volatile var onMediaCommand: ((AirPlayMediaCommand) -> Unit)? = null
     private val clock = MirrorClock()
     private var senderIdentifier = UUID.randomUUID().toString()
+    private val shairportHasClassicAudio =
+        receiver.model.equals("ShairportSync", ignoreCase = true) && receiver.hasAudioOnlyService
 
     suspend fun connect(passwordProvider: suspend () -> String?): ModernAudioStream {
         var password = credentialStore.loadPassword(receiver.stableId)
@@ -60,19 +65,18 @@ class AirPlay2Session(
         val stream = try {
             open(resolvePassword, tryPtp = true)
         } catch (e: PtpUnavailableException) {
+            if (shairportHasClassicAudio) throw e
             active?.close()
             active = null
             Log.i(TAG, "${e.message}; retrying direct audio with NTP")
             open(resolvePassword, tryPtp = false)
         }
         val established = checkNotNull(active)
-        established.uri?.let { established.volume = ReceiverVolumeControl(established.client, it, established.session) }
+        established.uri?.let {
+            established.nowPlaying = ReceiverNowPlaying(established.client, it, established.session, mediaRemote = true)
+        }
         scope.launch {
-            while (isActive && established.client.isConnected) {
-                delay(2_000)
-                runCatching { established.client.send(SetupRequests.feedback()) }
-                    .onFailure { Log.d(TAG, "AirPlay 2 feedback failed", it) }
-            }
+            disconnected.complete(established.client.waitForAudioDisconnect(2_000, established.session))
         }
         stream.start()
         return stream
@@ -94,11 +98,14 @@ class AirPlay2Session(
         if (tryPtp && preferredMirrorTiming(features, sourceVersion) == "PTP") {
             connection.ptp = tryBindPtp()
         }
+        if (shairportHasClassicAudio && connection.ptp == null) {
+            throw PtpUnavailableException("Shairport Sync requires PTP for direct AirPlay 2 audio")
+        }
+        connection.mayAskForApproval = features.supportsScreenMirroring
         return try {
-            openMedia(connection, keys)
+            openMedia(connection, keys, info)
         } catch (e: SocketTimeoutException) {
-            if (connection.ptp == null) throw e
-            throw PtpUnavailableException("Direct audio PTP setup timed out")
+            throw if (connection.ptp == null) e else PtpUnavailableException("Direct audio PTP setup timed out")
         }
     }
 
@@ -163,14 +170,18 @@ class AirPlay2Session(
         return response
     }
 
-    private fun tryBindPtp(): DirectPtpClock? = try {
-        DirectPtpClock.bind(receiver.address).also { it.start() }
+    private fun tryBindPtp(): DirectPtpClock.Peer? = try {
+        DirectPtpClock.acquire(receiver.address)
     } catch (e: SocketException) {
-        Log.i(TAG, "Direct audio PTP ports unavailable; using NTP", e)
+        Log.i(TAG, "Direct audio PTP ports unavailable", e)
         null
     }
 
-    private suspend fun openMedia(connection: Connection, keys: SessionKeys): ModernAudioStream {
+    private suspend fun openMedia(
+        connection: Connection,
+        keys: SessionKeys,
+        info: PlistValue.Dict,
+    ): ModernAudioStream {
         val client = connection.client
         val ptp = connection.ptp
         val address = checkNotNull(client.localAddress?.hostAddress)
@@ -193,16 +204,33 @@ class AirPlay2Session(
         val baseResponse = connection.sendMedia(base)
         connection.uri = uri
         connection.session = baseResponse["Session"]
+        connection.volume = ReceiverVolumeControl(client, uri, connection.session).also {
+            it.observeInitialLevel(info)
+        }
         ntp?.probeAdvertisedPort(receiver.address, baseResponse)
         val eventPort = baseResponse.plist()["eventPort"].asInt()?.takeIf { it in 1..65535 }
         if (eventPort != null) {
-            connection.events = EventChannel.connect(receiver.address, eventPort, keys.sharedSecret, clock)
+            connection.events = EventChannel.connect(
+                receiver.address,
+                eventPort,
+                keys.sharedSecret,
+                clock,
+                onMediaEvent = { event ->
+                    when (event) {
+                        is AirPlayMediaEvent.Command -> onMediaCommand?.invoke(event.command)
+                        is AirPlayMediaEvent.Volume -> connection.volume?.updateFromReceiver(event.db)
+                    }
+                },
+            )
         }
         connection.sendMedia(RtspRequest("RECORD", uri))
         val stream = configureStream(connection, uri, id, timing)
         if (ptp != null) {
             val receiverAddress = checkNotNull(receiver.address.hostAddress)
-            connection.sendMedia(DirectAudioSetupRequests.setPeers(uri, receiverAddress, address))
+            connection.sendMedia(
+                DirectAudioSetupRequests.setPeers(uri, receiverAddress, address),
+                allowApproval = false,
+            )
             if (!ptp.awaitPeer()) throw PtpUnavailableException("Direct audio PTP peer did not synchronize")
         }
         Log.i(TAG, "Direct audio ready with ${if (ptp == null) "NTP" else "PTP"}")
@@ -244,7 +272,10 @@ class AirPlay2Session(
         ).also { connection.stream = it }
     }
 
+    suspend fun awaitDisconnect(): AudioReceiverDisconnectedException = disconnected.await()
+
     override fun close() {
+        disconnected.cancel()
         scope.cancel()
         active?.close()
         active = null
@@ -253,24 +284,34 @@ class AirPlay2Session(
     private class Connection(val client: RtspClient) : Closeable {
         var uri: String? = null
         var session: String? = null
-        var ptp: DirectPtpClock? = null
+        var ptp: DirectPtpClock.Peer? = null
         var ntp: TimingServer? = null
         var events: EventChannel? = null
         var data: DatagramSocket? = null
         var control: DatagramSocket? = null
         var stream: ModernAudioStream? = null
         var volume: ReceiverVolumeControl? = null
+        var nowPlaying: ReceiverNowPlaying? = null
+        var mayAskForApproval = false
 
-        suspend fun sendMedia(request: RtspRequest): RtspResponse {
+        suspend fun sendMedia(request: RtspRequest, allowApproval: Boolean = true): RtspResponse {
             val withSession = session?.let { request.copy(headers = request.headers + ("Session" to it)) } ?: request
-            val response = client.sendWithReadTimeout(withSession, readTimeoutMs = 3_000)
+            val awaitingApproval = allowApproval && mayAskForApproval
+            val timeout = if (awaitingApproval) APPROVAL_TIMEOUT_MS else MEDIA_REQUEST_TIMEOUT_MS
+            val response = try {
+                client.sendWithReadTimeout(withSession, readTimeoutMs = timeout)
+            } catch (e: SocketTimeoutException) {
+                // Replaying SETUP after an unanswered confirmation can open a second prompt.
+                throw if (awaitingApproval) AudioApprovalTimeoutException(request.method, e) else e
+            }
             if (!response.isSuccess) {
                 val message = "${request.method} (direct audio): ${response.statusCode} ${response.reason}"
-                if (ptp != null && response.statusCode in listOf(400, 405, 415, 455, 461, 501, 551)) {
-                    throw PtpUnavailableException(message)
+                throw if (ptp != null && response.statusCode in listOf(400, 405, 415, 455, 461, 501, 551)) {
+                    PtpUnavailableException(message)
+                } else {
+                    // Pairing and Digest errors are raised separately by the control client.
+                    RtspException(message)
                 }
-                // Pairing and Digest errors are raised separately by the control client.
-                throw RtspException(message)
             }
             return response
         }
@@ -292,8 +333,14 @@ class AirPlay2Session(
 
     private companion object {
         const val TAG = "AirPlay2Session"
+        const val MEDIA_REQUEST_TIMEOUT_MS = 3_000
+        const val APPROVAL_TIMEOUT_MS = 15_000
     }
 }
+
+// A transfer to another audio route would ask for approval all over again.
+class AudioApprovalTimeoutException(method: String, cause: SocketTimeoutException) :
+    Exception("Timed out waiting for AirPlay approval ($method)", cause)
 
 private fun RtspResponse.requireSuccess(operation: String): RtspResponse {
     if (!isSuccess) throw RtspException("$operation returned $statusCode $reason", statusCode)
@@ -303,7 +350,7 @@ private fun RtspResponse.requireSuccess(operation: String): RtspResponse {
 private fun RtspResponse.plist(): PlistValue.Dict = runCatching { BinaryPlistReader.read(body).asDict() }.getOrNull()
     ?: throw RtspException("Expected a binary plist dictionary from the receiver")
 
-private fun DirectPtpClock.peerInfo(address: String): PlistValue.Dict = plistDict {
+private fun DirectPtpClock.Peer.peerInfo(address: String): PlistValue.Dict = plistDict {
     "ID" to groupId
     "DeviceType" to 0
     "ClockID" to clockId

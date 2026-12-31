@@ -128,4 +128,29 @@
     <string name="update_check_failed">Could not check GitHub for updates.</string>
     <string name="update_download_failed">Could not download the update.</string>
     <string name="update_install_failed">Could not open the Android installer.</string>
+    <string name="audio_outputs">Audio outputs</string>
+    <string name="multiroom_connecting">Connecting…</string>
+    <string name="multiroom_connected">Connected</string>
+    <string name="multiroom_group_volume">Total volume</string>
+    <string name="multiroom_mute">Mute output</string>
+    <string name="multiroom_unmute">Unmute output</string>
+    <string name="multiroom_screen_only">Screen only</string>
+    <string name="action_close">Close</string>
+    <string name="multiroom_more_outputs" translatable="false">+%1$d</string>
+    <string name="multiroom_failed">Could not play</string>
+    <string name="multiroom_no_receivers">No other audio receivers found.</string>
+    <string name="settings_now_playing_access">Now Playing access</string>
+    <string name="settings_now_playing_access_summary">Allow Kite to read and control the active player during a cast.</string>
+    <string name="settings_cast_artwork">Share album artwork</string>
+    <string name="settings_cast_artwork_summary">Send cover art to receivers, including HomePod for Sound Glow.</string>
+    <string name="cast_media_previous">Previous track</string>
+    <string name="cast_media_next">Next track</string>
+    <string name="cast_media_play">Play</string>
+    <string name="cast_media_pause">Pause</string>
+    <string name="cast_media_position">Playback position</string>
+    <string name="settings_access_granted">Allowed</string>
+    <string name="settings_access_denied">Not allowed</string>
+    <string name="receiver_cast_options">Casting options</string>
+    <string name="receiver_volume_unknown">Volume not reported</string>
+    <string name="error_airplay_approval_timeout">AirPlay confirmation timed out.</string>
 </resources>

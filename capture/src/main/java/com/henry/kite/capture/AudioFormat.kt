@@ -44,6 +44,8 @@ class EncodedAudioFrame(
     val capturedAtNanos: Long? = null,
     /** Source position of the first sample, including frames dropped before transmission. */
     val samplePosition: Long? = null,
+    /** Little-endian stereo samples, retained only when feeding both ALAC and L16 receivers. */
+    val pcm: ByteArray? = null,
 )
 
 /**
@@ -54,3 +56,6 @@ class EncodedAudioFrame(
 interface AudioFrameSource : Closeable {
     fun frames(): Flow<EncodedAudioFrame>
 }
+
+/** A synchronous view of a capture buffer, valid until the callback returns. */
+typealias PcmTap = (pcm: ByteArray, length: Int, capturedAtNanos: Long) -> Unit

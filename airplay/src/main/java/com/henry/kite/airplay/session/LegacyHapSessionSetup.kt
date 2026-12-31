@@ -36,6 +36,7 @@ internal class LegacyHapSessionSetup(
     private val clock: MirrorClock,
     private val allowAudioFeedback: Boolean = true,
     private val receiverInfo: PlistValue.Dict? = null,
+    private val playout: MirrorPlayout = MirrorPlayout.NORMAL,
 ) {
 
     class SetupResult(
@@ -103,6 +104,7 @@ internal class LegacyHapSessionSetup(
                         uri = audioUri,
                         layout = layout,
                         feedbackSeed = feedbackSeed,
+                        latencySamples = playout.audioSamples,
                     )
                 }
             } else if (isSetupOrderRejected(controlResponse.statusCode)) {
@@ -124,6 +126,7 @@ internal class LegacyHapSessionSetup(
                         uri = audioUri,
                         layout = layout,
                         feedbackSeed = feedbackSeed,
+                        latencySamples = playout.audioSamples,
                     )
                 }
             } else {
@@ -154,6 +157,7 @@ internal class LegacyHapSessionSetup(
                         shk = videoShk,
                         shiv = videoShiv,
                         uri = videoUri,
+                        latencyMs = playout.videoMs,
                     ),
                 ).requireSuccess("SETUP (stream)")
                 timing.probeAdvertisedPort(receiver.address, streamResponse)
@@ -168,6 +172,7 @@ internal class LegacyHapSessionSetup(
                     chacha = ChaChaFrameCipher(sharedSecret, videoConnectionId),
                     modern = true,
                     clock = clock,
+                    playoutLeadMs = playout.videoMs,
                 )
             }
 
@@ -190,6 +195,7 @@ internal class LegacyHapSessionSetup(
                 streamKey = audioShk,
                 clock = clock,
                 timingProtocol = "NTP",
+                playout = playout,
             )
             sender.start()
             sender.startFeedback(audioSetup, sharedSecret)

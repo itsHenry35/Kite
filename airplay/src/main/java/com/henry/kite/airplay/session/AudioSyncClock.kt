@@ -3,7 +3,7 @@ package com.henry.kite.airplay.session
 import kotlin.math.abs
 
 /** doubletake audioRTPClock: smooth capture callback jitter against the RTP sample clock. */
-internal class AudioSyncClock {
+internal class AudioSyncClock(private val samplesPerFrame: Int) {
     data class Anchor(val rtp: Int, val capturedAtNanos: Long)
 
     @Volatile
@@ -20,7 +20,7 @@ internal class AudioSyncClock {
         val samples = rtp - previous.rtp
         val expected = previous.capturedAtNanos + samples.toLong() * NANOS_PER_SECOND / SAMPLE_RATE
         val phase = capturedAtNanos - expected
-        val discontinuity = samples != ModernAudioStream.SAMPLES_PER_FRAME.toInt() || abs(phase) >= RESET_THRESHOLD_NS
+        val discontinuity = samples != samplesPerFrame || abs(phase) >= RESET_THRESHOLD_NS
         latest = Anchor(rtp, if (discontinuity) capturedAtNanos else expected + phase / 64)
         return discontinuity
     }

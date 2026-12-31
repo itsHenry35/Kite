@@ -7,13 +7,12 @@ import com.henry.kite.airplay.rtsp.RtspClient
 import com.henry.kite.airplay.rtsp.RtspException
 import com.henry.kite.airplay.rtsp.RtspRequest
 import com.henry.kite.airplay.rtsp.RtspResponse
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.Closeable
 import java.net.DatagramPacket
@@ -45,18 +44,30 @@ enum class RaopAudioCodec { PCM, ALAC }
  * auth-setup preamble, the FLUSH with RTP-Info, and the one-second sync beats
  * on the receiver's control port — are the ones the proven pyatv sender uses.
  */
-class RaopSession(private val receiver: AirPlayReceiver, private val credentialStore: CredentialStore) : Closeable {
+class RaopSession(
+    private val receiver: AirPlayReceiver,
+    private val credentialStore: CredentialStore,
+    private val multiroom: Boolean = false,
+    val dacpIdentity: DacpIdentity? = null,
+    clientName: String = "Kite",
+) : Closeable {
 
-    private val client = RtspClient(receiver.address, receiver.port, clientName = "Kite")
+    private val client = RtspClient(receiver.address, receiver.port, clientName).apply {
+        this.dacpIdentity = this@RaopSession.dacpIdentity
+    }
+    val localAddress: InetAddress? get() = client.localAddress
     private val timingServer = TimingServer()
     private var requestCount = 0
     private var sessionUri: String = ""
     var receiverVolume: ReceiverVolumeControl? = null
         private set
+    var nowPlaying: ReceiverNowPlaying? = null
+        private set
 
     /** Carries the RTSP keep-alive for as long as the session is up. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var feedbackJob: Job? = null
+    private val disconnected = CompletableDeferred<AudioReceiverDisconnectedException>()
 
     /** UDP sender; non-null once SETUP resolved the receiver's audio port. */
     var audioStream: RaopAudioStream? = null
@@ -123,6 +134,7 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
             receiverControlPort = receiverControlPort,
             controlSocket = control,
             cipher = AudioCipher(aesKey, aesIv),
+            multiroom = multiroom,
         )
         audioStream = stream
         stream.prime()
@@ -135,7 +147,12 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
             header("RTP-Info", "seq=0;rtptime=${RaopAudioStream.FIRST_TIMESTAMP}")
         }
 
-        startFeedbackLoop()
+        startFeedbackLoop(sessionHeader)
+        bindMediaControls(sessionHeader, stream)
+        return stream
+    }
+
+    private fun bindMediaControls(sessionHeader: String?, stream: RaopAudioStream) {
         receiverVolume = ReceiverVolumeControl(sessionUri) { request ->
             sendAuthorized(request.method, request.uri) {
                 request.headers.forEach { (name, value) -> header(name, value) }
@@ -143,7 +160,7 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
                 request.body?.let(::body)
             }
         }
-        return stream
+        nowPlaying = ReceiverNowPlaying(client, sessionUri, sessionHeader, rtpInfo = stream::currentRtpInfo)
     }
 
     /** Digest failures are raised by sendAuthorized. Other media refusals allow another transport. */
@@ -274,23 +291,21 @@ class RaopSession(private val receiver: AirPlayReceiver, private val credentialS
 
     /**
      * Keeps AirTunes v1 receivers from timing the session out — pyatv sends the
-     * same beat every 25 seconds once RECORD has gone out. A failure here is
-     * not fatal; the receiver decides when to give up.
+     * same beat every 25 seconds once RECORD has gone out.
      */
-    private fun startFeedbackLoop() {
+    private fun startFeedbackLoop(sessionHeader: String?) {
         feedbackJob?.cancel()
         feedbackJob = scope.launch {
-            while (isActive && client.isConnected) {
-                delay(FEEDBACK_INTERVAL_MS)
-                if (!isActive || !client.isConnected) break
-                runCatching { client.send(SetupRequests.feedback()) }
-                    .onFailure { Log.w(TAG, "RAOP feedback failed", it) }
-            }
+            disconnected.complete(client.waitForAudioDisconnect(FEEDBACK_INTERVAL_MS, sessionHeader))
         }
     }
 
+    suspend fun awaitDisconnect(): AudioReceiverDisconnectedException = disconnected.await()
+
     override fun close() {
         receiverVolume = null
+        nowPlaying = null
+        disconnected.cancel()
         feedbackJob?.cancel()
         scope.cancel()
         runCatching {
@@ -363,6 +378,7 @@ class RaopAudioStream(
     private val receiverControlPort: Int,
     controlSocket: DatagramSocket,
     private val cipher: AudioCipher,
+    private val multiroom: Boolean = false,
 ) : Closeable {
 
     private val socket = DatagramSocket()
@@ -374,6 +390,8 @@ class RaopAudioStream(
     private val baseNtpFraction: Long
 
     private val framesSent = AtomicLong(0)
+    private val groupClock = if (multiroom) DirectAudioTiming(0, null) else null
+    private val groupTimeline = RaopGroupTimeline()
 
     @Volatile private var firstPacketSent = false
 
@@ -382,6 +400,14 @@ class RaopAudioStream(
     /** Bytes on the wire so far; the service layer turns this into a bitrate. */
     val bytesSent: Long get() = bytesCounter.get()
     private val bytesCounter = AtomicLong(0)
+
+    @Volatile private var latestRtpInfo = -1L
+
+    internal fun currentRtpInfo(): String? {
+        val packed = latestRtpInfo
+        if (packed < 0) return null
+        return "seq=${packed ushr 32};rtptime=${packed and 0xFFFFFFFFL}"
+    }
 
     private val controlThread = Thread({ controlLoop(controlSocket) }, "kite-raop-control").apply {
         isDaemon = true
@@ -414,7 +440,7 @@ class RaopAudioStream(
      * Encrypts, frames and sends one [FRAME_BYTES]-byte stereo L16 frame. Input
      * is little-endian PCM as produced by AudioRecord.
      */
-    fun send(frame: ByteArray) {
+    fun send(frame: ByteArray, capturedAtNanos: Long? = null, samplePosition: Long? = null) {
         require(frame.size == FRAME_BYTES) { "Expected $FRAME_BYTES bytes, got ${frame.size}" }
 
         // L16 is big-endian on the wire; AudioRecord gives little-endian.
@@ -423,7 +449,7 @@ class RaopAudioStream(
             payload[i] = frame[i + 1]
             payload[i + 1] = frame[i]
         }
-        sendPacket(payload)
+        sendPacket(payload, capturedAtNanos, samplePosition)
     }
 
     /**
@@ -431,17 +457,22 @@ class RaopAudioStream(
      * raw ALAC bytes as produced by the ALAC encoder — no byte-swap, unlike L16).
      * Timestamps still advance 352 samples per frame.
      */
-    fun sendAlac(frame: ByteArray) {
+    fun sendAlac(frame: ByteArray, capturedAtNanos: Long? = null, samplePosition: Long? = null) {
         require(frame.isNotEmpty() && frame.size <= MAX_ALAC_FRAME_BYTES) {
             "ALAC frame must be 1..$MAX_ALAC_FRAME_BYTES bytes, got ${frame.size}"
         }
-        sendPacket(frame)
+        sendPacket(frame, capturedAtNanos, samplePosition)
     }
 
     /** Shared RTP framing, encryption, UDP send and resend-cache insert. */
-    private fun sendPacket(payloadBytes: ByteArray) {
+    private fun sendPacket(payloadBytes: ByteArray, capturedAtNanos: Long?, samplePosition: Long?) {
         val frames = framesSent.getAndIncrement()
-        val timestamp = FIRST_TIMESTAMP + frames * SAMPLES_PER_FRAME
+        val timestamp = if (groupClock != null) {
+            groupTimeline.append(checkNotNull(samplePosition), groupClock.ntpAt(checkNotNull(capturedAtNanos)))
+        } else {
+            FIRST_TIMESTAMP + frames * SAMPLES_PER_FRAME
+        }
+        if (multiroom && frames == 0L && receiverControlPort > 0) sendSyncPacket(first = true)
 
         val rtp = ByteArray(RTP_HEADER_BYTES + payloadBytes.size)
         val s = seq.getAndIncrement() and 0xFFFF // RTP seq is 16-bit and wraps
@@ -459,6 +490,7 @@ class RaopAudioStream(
         payload.copyInto(rtp, RTP_HEADER_BYTES)
 
         socket.send(DatagramPacket(rtp, rtp.size, InetSocketAddress(address, port)))
+        latestRtpInfo = (s.toLong() shl 32) or (timestamp and 0xFFFFFFFFL)
         bytesCounter.addAndGet(rtp.size.toLong())
         synchronized(resendLock) {
             recentPackets.addLast(rtp)
@@ -538,7 +570,9 @@ class RaopAudioStream(
     private fun syncLoop() {
         var first = true
         while (!closed) {
-            if (receiverControlPort > 0) sendSyncPacket(first)
+            if (receiverControlPort > 0 && (!multiroom || groupTimeline.anchor != null)) {
+                sendSyncPacket(first && !multiroom)
+            }
             first = false
             try {
                 Thread.sleep(SYNC_INTERVAL_MS)
@@ -555,6 +589,14 @@ class RaopAudioStream(
      * timestamp is the same stream expressed as latency-offset frames.
      */
     private fun sendSyncPacket(first: Boolean) {
+        val groupAnchor = groupTimeline.anchor
+        if (groupAnchor != null) {
+            val lead = ModernAudioStream.DIRECT_AUDIO_LEAD_SAMPLES
+            val packet = directAudioTimeAnnounce(first, (groupAnchor.rtp - lead).toInt(), groupAnchor.ntp, null)
+            writeInt(packet, 16, groupAnchor.rtp.toInt())
+            sendSyncDatagram(packet)
+            return
+        }
         val mediaFrames = framesSent.get() * SAMPLES_PER_FRAME
         val wireTimestamp = FIRST_TIMESTAMP + mediaFrames
 
@@ -575,6 +617,10 @@ class RaopAudioStream(
         writeInt(packet, 12, fraction.toInt())
         writeInt(packet, 16, wireTimestamp.toInt())
 
+        sendSyncDatagram(packet)
+    }
+
+    private fun sendSyncDatagram(packet: ByteArray) {
         runCatching {
             socket.send(
                 DatagramPacket(packet, packet.size, InetSocketAddress(address, receiverControlPort)),
@@ -623,5 +669,23 @@ class RaopAudioStream(
         private const val RTP_RESEND_REQUEST = 0x55
         private const val RESEND_REPLY_TYPE = 0xD6
         private const val RESEND_HEADER_BYTES = 4
+    }
+}
+
+/** A late join starts at its own RTP origin while retaining the shared capture position and time. */
+internal class RaopGroupTimeline {
+    data class Anchor(val rtp: Long, val ntp: Long)
+
+    private var firstSample: Long? = null
+
+    @Volatile
+    var anchor: Anchor? = null
+        private set
+
+    fun append(sample: Long, ntp: Long): Long {
+        val origin = firstSample ?: sample.also { firstSample = it }
+        val timestamp = RaopAudioStream.FIRST_TIMESTAMP + sample - origin
+        anchor = Anchor(timestamp, ntp)
+        return timestamp
     }
 }
